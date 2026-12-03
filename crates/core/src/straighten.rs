@@ -48,11 +48,30 @@ pub fn render(img: &RgbaImage, degrees: f32, area: Rect) -> RgbaImage {
     // back counter-clockwise about the centre.
     let (kx, ky) = (area.w * s / out_w as f32, area.h * s / out_h as f32);
     let (ox, oy) = (cx + s * (area.x - cx), cy + s * (area.y - cy));
-    RgbaImage::from_fn(out_w, out_h, |i, j| {
+    let pixel = |i: u32, j: u32| {
         let (dx, dy) = (ox + (i as f32 + 0.5) * kx - cx, oy + (j as f32 + 0.5) * ky - cy);
         let (px, py) = (cx + dx * cos + dy * sin, cy - dx * sin + dy * cos);
         bilinear(img, px - 0.5, py - 0.5)
-    })
+    };
+    // Bands of rows on all cores: the slider's live preview renders this on every drag.
+    let mut out = RgbaImage::new(out_w, out_h);
+    let row = out_w as usize * 4;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let band = (out_h as usize).div_ceil(threads).max(16);
+    std::thread::scope(|scope| {
+        for (b, rows) in out.chunks_mut(band * row).enumerate() {
+            let pixel = &pixel;
+            scope.spawn(move || {
+                for (r, line) in rows.chunks_exact_mut(row).enumerate() {
+                    let j = (b * band + r) as u32;
+                    for (i, px) in line.chunks_exact_mut(4).enumerate() {
+                        px.copy_from_slice(&pixel(i as u32, j).0);
+                    }
+                }
+            });
+        }
+    });
+    out
 }
 
 /// `img` at (`x`, `y`) between pixel centres, clamped to the edge.
