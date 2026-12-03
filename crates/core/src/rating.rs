@@ -1,6 +1,7 @@
 //! A photo's star: XMP `xmp:Rating` (0 unrated, 1–5 stars, -1 rejected), the tag darktable,
 //! gThumb, digiKam and Lightroom share. One star marks a photo worth keeping; any rating of 1
-//! or more counts as starred.
+//! or more counts as starred. Rejected (-1) marks the odd photo out of a set to keep:
+//! exporting a whole folder skips it.
 //!
 //! JPEG and WebP keep it in the photo file: only `xmp:Rating` in its XMP packet changes (the
 //! rest of the packet stays, the image data is copied byte for byte, the file keeps its
@@ -23,6 +24,11 @@ pub const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
 /// The star a rating shows as.
 pub fn is_starred(rating: i8) -> bool {
     rating >= 1
+}
+
+/// The photo is rejected: left out when a whole folder is exported.
+pub fn is_rejected(rating: i8) -> bool {
+    rating < 0
 }
 
 /// The photo's rating (0 if it has none).
@@ -63,6 +69,11 @@ pub fn set(photo: &Path, rating: i8) -> Result<bool> {
 /// Star (`true`) or unstar the photo; see [`set`].
 pub fn star(photo: &Path, on: bool) -> Result<bool> {
     set(photo, if on { 1 } else { 0 })
+}
+
+/// Reject (`true`) or un-reject the photo (rating -1 or 0; a star goes); see [`set`].
+pub fn reject(photo: &Path, on: bool) -> Result<bool> {
+    set(photo, if on { -1 } else { 0 })
 }
 
 /// Give a new file of the photo (a save or revert just wrote it) the rating the old one had.

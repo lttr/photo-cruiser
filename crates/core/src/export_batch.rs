@@ -16,6 +16,8 @@
 //! - Photos bigger than [`Options::max_side`] are scaled down (Lanczos).
 //! - Chroma sampling follows the original (4:2:2 stays 4:2:2, PNG gets 4:4:4).
 //! - ICC and EXIF (patched like Save does), the star and the file time carry over.
+//! - Rejected photos ([`rating::is_rejected`]) in the input folders are left out; a
+//!   rejected photo given directly is exported.
 //!
 //! Nothing is ever overwritten. One photo failing doesn't stop the others; it is listed in
 //! the report. So are the files in the input folders that aren't photos pcr can read
@@ -94,7 +96,7 @@ pub struct Report {
     pub inputs: Vec<PathBuf>,
     /// The output file or folder, as given.
     pub output: PathBuf,
-    /// Photos looked at (after the star filter).
+    /// Photos looked at (after the star filter, without the rejected ones).
     pub count: usize,
     pub encoded: usize,
     pub copied: usize,
@@ -108,6 +110,9 @@ pub struct Report {
     /// documents), so nothing was exported for them. Hidden files and [`COMPANIONS`] aren't
     /// listed.
     pub unreadable: Vec<PathBuf>,
+    /// Rejected photos in the input folders, left out (never with `starred`: those aren't
+    /// starred anyway).
+    pub rejected: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -198,7 +203,7 @@ pub fn export(inputs: &[PathBuf], output: &Path, opts: &Options) -> Result<Repor
         });
     }
 
-    let (mut photos, mut unreadable) = (Vec::new(), Vec::new());
+    let (mut photos, mut unreadable, mut rejected) = (Vec::new(), Vec::new(), Vec::new());
     let jobs = match file_output(inputs, output) {
         Some(png) => {
             check_file_output(output)?;
@@ -217,6 +222,7 @@ pub fn export(inputs: &[PathBuf], output: &Path, opts: &Options) -> Result<Repor
             if let [Input::Folder(dir)] = &checked[..] {
                 // One folder: its contents go straight into the output.
                 walk(dir, Path::new(""), &output_abs, &mut photos, &mut unreadable)?;
+                skip_rejected(&mut photos, 0, opts, &mut rejected);
             } else {
                 let mut taken = HashSet::new();
                 for input in &checked {
@@ -225,7 +231,9 @@ pub fn export(inputs: &[PathBuf], output: &Path, opts: &Options) -> Result<Repor
                         Input::Folder(dir) => {
                             let name = dir.file_name().map_or("folder".into(), |n| n.to_string_lossy());
                             let rel = unique_name(&name, "", &mut taken);
+                            let from = photos.len();
                             walk(dir, Path::new(&rel), &output_abs, &mut photos, &mut unreadable)?;
+                            skip_rejected(&mut photos, from, opts, &mut rejected);
                         }
                     }
                 }
@@ -269,12 +277,32 @@ pub fn export(inputs: &[PathBuf], output: &Path, opts: &Options) -> Result<Repor
         ms: ms(t0),
         files,
         unreadable,
+        rejected,
     })
 }
 
 fn filter_starred(photos: &mut Vec<(PathBuf, PathBuf)>, opts: &Options) {
     if opts.starred {
         photos.retain(|(p, _)| rating::read(p).is_ok_and(rating::is_starred));
+    }
+}
+
+/// Leave out the rejected photos of `photos[from..]` (one folder's), into `rejected`.
+fn skip_rejected(
+    photos: &mut Vec<(PathBuf, PathBuf)>,
+    from: usize,
+    opts: &Options,
+    rejected: &mut Vec<PathBuf>,
+) {
+    if opts.starred {
+        return;
+    }
+    let folder = photos.split_off(from);
+    for (p, rel) in folder {
+        match rating::read(&p).is_ok_and(rating::is_rejected) {
+            true => rejected.push(p),
+            false => photos.push((p, rel)),
+        }
     }
 }
 

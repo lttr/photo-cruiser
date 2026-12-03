@@ -1201,6 +1201,66 @@ fn update_star_writes_the_file_and_moves_on() {
 }
 
 #[test]
+fn reject_keys() {
+    use crate::crop_overlay::key_message;
+    use iced::keyboard::Modifiers;
+    let (x, big_x) = (Key::Character("x".into()), Key::Character("X".into()));
+    let act = |k, m, mods, modes| match key_message(k, m, mods, modes) {
+        Some(Message::Action(a)) => Some(a),
+        _ => None,
+    };
+    let (photo, grid, crop) = (
+        Modes::default(),
+        Modes { grid: true, ..Modes::default() },
+        Modes { crop: true, ..Modes::default() },
+    );
+    for m in [photo, grid, crop] {
+        assert_eq!(act(&x, &big_x, Modifiers::SHIFT, m), Some(Action::ToggleReject));
+    }
+    assert_eq!(act(&x, &x, Modifiers::empty(), photo), None, "plain X doesn't reject");
+    assert_eq!(act(&x, &x, Modifiers::empty(), grid), None);
+    assert_eq!(act(&x, &x, Modifiers::empty(), crop), Some(Action::SwapAspect));
+    assert_eq!(act(&x, &x, Modifiers::CTRL | Modifiers::SHIFT, photo), None);
+}
+
+#[test]
+fn update_reject_writes_the_file_and_replaces_the_star() {
+    use photo_cruiser_core::rating;
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&fixtures(), dir.path());
+    let mut s = opened(dir.path());
+    s.apply(&Action::ShowPhoto { index: Some(1) }); // img2.jpg
+    settle(&mut s);
+    s.apply(&Action::ToggleStar);
+    s.apply(&Action::ToggleReject);
+    assert_eq!(s.index, 1, "stays on the photo");
+    settle(&mut s);
+    let jpg = dir.path().join("img2.jpg");
+    assert_eq!(rating::read(&jpg).unwrap(), -1);
+    assert_eq!(s.status(), "img2.jpg · 2 / 9 · rejected");
+    let d = s.dump(None, None);
+    assert_eq!((d.star, d.rejected), (Some(false), Some(true)));
+    assert!(s.rejected_at(1) && !s.starred(1));
+    // Starring takes the reject away.
+    s.apply(&Action::ToggleStar);
+    settle(&mut s);
+    assert_eq!((rating::read(&jpg).unwrap(), s.rejected()), (1, Some(false)));
+    // Rejected again, then not: rating 0.
+    s.apply(&Action::ToggleReject);
+    s.apply(&Action::ToggleReject);
+    settle(&mut s);
+    assert_eq!(rating::read(&jpg).unwrap(), 0);
+    // HEIC: a sidecar; read back by a new session.
+    s.apply(&Action::Goto { index: 4 });
+    s.apply(&Action::ToggleReject);
+    settle(&mut s);
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+    let s = opened(dir.path());
+    let rejected: Vec<_> = (0..s.len()).filter(|i| s.rejected_at(*i)).collect();
+    assert_eq!(rejected, [4]);
+}
+
+#[test]
 fn update_starred_only() {
     let dir = tempfile::tempdir().unwrap();
     copy_dir(&fixtures(), dir.path());

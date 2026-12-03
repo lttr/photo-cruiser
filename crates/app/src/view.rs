@@ -128,14 +128,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .height(Fill);
     let bg = if s.fullscreen { Color::BLACK } else { BG };
     let content = container(content).center(Fill).id(id);
-    // The photo's star, top right (in full screen too).
-    let content: Element<_> = match !grid && s.star() == Some(true) && s.current().is_some_and(|r| r.is_ok())
-    {
-        true => {
-            let badge = container(star::star(24)).padding(14).width(Fill).align_right(Fill);
-            stack![content, container(badge).id("star")].into()
+    // The photo's star or reject mark, top right (in full screen too).
+    let shown = !grid && s.current().is_some_and(|r| r.is_ok());
+    let mark = match (s.star(), s.rejected()) {
+        (Some(true), _) => Some((star::star(24), "star")),
+        (_, Some(true)) => Some((star::rejected(24), "rejected")),
+        _ => None,
+    };
+    let content: Element<_> = match mark.filter(|_| shown) {
+        Some((mark, id)) => {
+            let badge = container(mark).padding(14).width(Fill).align_right(Fill);
+            stack![content, container(badge).id(id)].into()
         }
-        false => content.into(),
+        None => content.into(),
     };
     // In the grid the overlay goes underneath: it only needs the keys, the cells the mouse.
     let layers = if grid { stack![overlay, content] } else { stack![content, overlay] };
@@ -313,7 +318,13 @@ fn grid<'a>(s: &'a State) -> Element<'a, Message> {
         let (image_w, image_h) = (w - 2.0 * m.cell, h - 2.0 * m.cell - label);
         let fit = if below { ContentFit::Contain } else { ContentFit::Cover };
         let thumb: Element<_> = match s.thumbs.get(i) {
-            Some(Ok(p)) => image(p.handle.clone()).content_fit(fit).width(Fill).height(Fill).into(),
+            // A rejected photo is dimmed.
+            Some(Ok(p)) => image(p.handle.clone())
+                .content_fit(fit)
+                .opacity(if s.rejected_at(i) { 0.35 } else { 1.0 })
+                .width(Fill)
+                .height(Fill)
+                .into(),
             // The name too when names are hidden: it is the only clue which file this is.
             Some(Err(e)) => {
                 let mut c = column![].spacing(4).align_x(Center).padding(8);
@@ -345,7 +356,9 @@ fn grid<'a>(s: &'a State) -> Element<'a, Message> {
             }
             layers.into()
         };
-        let content: Element<_> = match s.starred(i) {
+        // The star, or the mark of a rejected photo.
+        let starred = s.starred(i);
+        let content: Element<_> = match starred || s.rejected_at(i) {
             true => {
                 // On the picture's top right corner (a square cell shows it whole, with bars).
                 let (dx, dy) = match s.thumbs.get(i) {
@@ -357,7 +370,8 @@ fn grid<'a>(s: &'a State) -> Element<'a, Message> {
                     _ => (0.0, 0.0),
                 };
                 let side = if s.layout == crate::grid::Layout::Small { 18 } else { 22 };
-                let badge = container(star::star(side))
+                let mark = if starred { star::star(side) } else { star::rejected(side) };
+                let badge = container(mark)
                     .padding(iced::Padding { top: dy + 5.0, right: dx + 5.0, bottom: 0.0, left: 0.0 })
                     .width(image_w)
                     .height(image_h)

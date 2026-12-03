@@ -154,14 +154,17 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Star photos (XMP `xmp:Rating` 1), or unstar them with `--off` (rating 0). JPEG and
+    /// Star photos (XMP `xmp:Rating` 1), reject them with `--reject` (rating -1: exporting
+    /// their folder leaves them out), or clear either with `--off` (rating 0). JPEG and
     /// WebP get it in the file (only the XMP packet changes), other formats in a
     /// `<photo>.xmp` sidecar.
     Star {
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "reject")]
         off: bool,
+        #[arg(long)]
+        reject: bool,
         #[arg(long)]
         json: bool,
     },
@@ -262,7 +265,17 @@ fn main() -> ExitCode {
 fn run(cmd: Cmd) -> Result<ExitCode, Fail> {
     match cmd {
         Cmd::List { dir, probe, starred, json } => list(&dir, probe, starred, json)?,
-        Cmd::Star { files, off, json } => star(&files, !off, json)?,
+        Cmd::Star { files, off, reject, json } => star(
+            &files,
+            if reject {
+                -1
+            } else if off {
+                0
+            } else {
+                1
+            },
+            json,
+        )?,
         Cmd::Info { file, json } => info(&file, json)?,
         Cmd::Render { file, edits, no_edits, crop, adjust, max_side, output, json } => {
             let mut stack = stack_for(&file, edits.as_deref(), no_edits)?;
@@ -347,6 +360,7 @@ struct InfoJson<'a> {
     /// XMP rating: 0 none, 1-5 stars, -1 rejected.
     rating: i8,
     star: bool,
+    rejected: bool,
     decode_ms: f64,
     fields: Vec<Field>,
 }
@@ -395,14 +409,16 @@ fn info(file: &Path, json: bool) -> Result<(), Fail> {
     let fields = photo_cruiser_core::info::fields(file)?;
     let rating = rating::read(file)?;
     let star = rating::is_starred(rating);
+    let rejected = rating::is_rejected(rating);
     if json {
-        print_json(&InfoJson { path: file, probe, rating, star, decode_ms, fields });
+        print_json(&InfoJson { path: file, probe, rating, star, rejected, decode_ms, fields });
     } else {
         println!("path: {}", file.display());
         println!("format: {}", probe.format);
         println!("size: {}x{}", probe.width, probe.height);
         println!("orientation: {}", probe.orientation);
         println!("star: {star} (rating {rating})");
+        println!("rejected: {rejected}");
         println!("decode: {decode_ms} ms");
         for f in &fields {
             println!("{}: {}", f.label.to_lowercase(), f.value);
@@ -524,20 +540,28 @@ fn show_edits(file: &Path, json: bool) -> Result<(), Fail> {
 struct StarJson<'a> {
     path: &'a Path,
     star: bool,
-    /// Written (false: it had that star already).
+    rejected: bool,
+    /// XMP rating written: 1 starred, 0 neither, -1 rejected.
+    rating: i8,
+    /// Written (false: it had that rating already).
     changed: bool,
 }
 
-/// Star or unstar each file; stops at the first failure.
-fn star(files: &[PathBuf], on: bool, json: bool) -> Result<(), Fail> {
+/// Give each file `rating` (1 star, 0 none, -1 rejected); stops at the first failure.
+fn star(files: &[PathBuf], rating: i8, json: bool) -> Result<(), Fail> {
     let mut out = Vec::new();
     for path in files {
-        let changed = rating::star(path, on)?;
+        let changed = rating::set(path, rating)?;
         if !json {
-            let what = if on { "starred" } else { "unstarred" };
+            let what = match rating {
+                1 => "starred",
+                -1 => "rejected",
+                _ => "cleared",
+            };
             println!("{} {}", path.display(), if changed { what } else { "unchanged" });
         }
-        out.push(StarJson { path, star: on, changed });
+        let (star, rejected) = (rating::is_starred(rating), rating::is_rejected(rating));
+        out.push(StarJson { path, star, rejected, rating, changed });
     }
     if json {
         print_json(&json!({ "photos": out }));
@@ -668,6 +692,10 @@ fn export(
             mb(r.bytes),
             r.ms / 1000.0
         );
+        if !r.rejected.is_empty() {
+            let n = r.rejected.len();
+            println!("{n} rejected photo{} left out", if n == 1 { "" } else { "s" });
+        }
     }
     if !r.unreadable.is_empty() {
         eprintln!("pcr: warning: {}", unreadable_summary(&r.unreadable));

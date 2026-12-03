@@ -77,6 +77,8 @@ pub fn commands(s: &State) -> Vec<Command> {
     if n > 0 {
         let label = if s.star() == Some(true) { "Remove star" } else { "Star" };
         c.push(cmd(label, "1", Action::ToggleStar));
+        let label = if s.rejected() == Some(true) { "Remove reject" } else { "Reject" };
+        c.push(cmd(label, "Shift+X", Action::ToggleReject));
         let (first, last) = (s.index == 0, s.index + 1 == n);
         if !first {
             c.push(cmd("First photo", "Home", Action::First));

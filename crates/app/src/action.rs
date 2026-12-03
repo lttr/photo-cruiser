@@ -132,6 +132,10 @@ pub enum Action {
     /// Star the current photo, or take its star away (`1`, menu). It stays current. Written at once into the photo's XMP (`xmp:Rating` 1 or 0; a `.xmp` sidecar for
     /// formats other than JPEG and WebP). Pressing it again on the photo undoes it.
     ToggleStar,
+    /// Reject the current photo, or take the reject away (`Shift+X`, menu): the odd photo
+    /// out of a set to keep, which exporting its folder leaves out. Written at once like the
+    /// star (`xmp:Rating` -1 or 0); rejecting takes the star away. It stays current.
+    ToggleReject,
     /// Show only the starred photos / all photos again (`Ctrl+1`, menu). Waits until every
     /// photo's star is read. Off whenever a folder is opened.
     ToggleStarredOnly,
@@ -257,7 +261,7 @@ mod tests {
                 {"action":"toggle_edits_panel"},{"action":"remove_edit","index":1},{"action":"toggle_info_panel"},{"action":"copy_info","index":3},
                 {"action":"zoom_in"},{"action":"zoom_out"},{"action":"zoom_fit"},{"action":"zoom_actual"},
                 {"action":"set_zoom","scale":2,"x":0.25,"y":0.75},{"action":"set_zoom","scale":3},
-                {"action":"toggle_star"},{"action":"toggle_starred_only"}]"#,
+                {"action":"toggle_star"},{"action":"toggle_starred_only"},{"action":"toggle_reject"}]"#,
         )
         .unwrap();
         assert_eq!(steps[1], Action::Goto { index: 2 });
@@ -294,7 +298,8 @@ mod tests {
         assert_eq!(steps[68], Action::SetZoom { scale: 2.0, x: 0.25, y: 0.75 });
         assert_eq!(steps[69], Action::SetZoom { scale: 3.0, x: 0.5, y: 0.5 });
         assert_eq!((&steps[70], &steps[71]), (&Action::ToggleStar, &Action::ToggleStarredOnly));
-        assert_eq!(steps.len(), 72);
+        assert_eq!(steps[72], Action::ToggleReject);
+        assert_eq!(steps.len(), 73);
         let json = serde_json::to_string(&Action::SetCrop(Rect::new(1.0, 2.0, 3.0, 4.0))).unwrap();
         assert_eq!(json, r#"{"action":"set_crop","x":1.0,"y":2.0,"w":3.0,"h":4.0}"#);
         assert!(parse_script(r#"[{"action":"jump"}]"#).is_err());

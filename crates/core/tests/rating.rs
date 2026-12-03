@@ -30,6 +30,23 @@ fn jpeg_image_data(b: &[u8]) -> &[u8] {
 }
 
 #[test]
+fn reject_and_star_replace_each_other() {
+    let (_dir, p) = copies(&["img2.jpg", "img5.HEIC"]);
+    for photo in &p {
+        assert!(rating::reject(photo, true).unwrap());
+        assert!(!rating::reject(photo, true).unwrap(), "rejected already: nothing written");
+        let r = rating::read(photo).unwrap();
+        assert_eq!((r, rating::is_rejected(r), rating::is_starred(r)), (-1, true, false));
+        rating::star(photo, true).unwrap();
+        assert_eq!(rating::read(photo).unwrap(), 1, "the star replaces the reject");
+        rating::reject(photo, true).unwrap();
+        assert_eq!(rating::read(photo).unwrap(), -1, "the reject replaces the star");
+        assert!(rating::reject(photo, false).unwrap());
+        assert_eq!(rating::read(photo).unwrap(), 0);
+    }
+}
+
+#[test]
 fn jpeg_star_goes_into_the_file_and_back() {
     let (_dir, p) = copies(&["img2.jpg", "img3-exif6.jpg"]);
     for photo in &p {

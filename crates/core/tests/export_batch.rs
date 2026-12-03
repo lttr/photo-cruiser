@@ -394,6 +394,31 @@ fn starred_filters_a_named_photo() {
 }
 
 #[test]
+fn rejected_left_out_of_folders_not_when_named() {
+    let dir = tree(&[("img2.jpg", "img2.jpg"), ("img1.png", "a/img1.png"), ("img5.HEIC", "a/img5.HEIC")]);
+    let d = dir.path();
+    rating::reject(&d.join("in/img2.jpg"), true).unwrap();
+    rating::reject(&d.join("in/a/img5.HEIC"), true).unwrap();
+    let r = run(d, &Options::default());
+    assert_eq!(listing(&d.join("out")), ["a/img1.jpg"]);
+    assert_eq!(r.count, 1);
+    let mut rejected: Vec<_> = r.rejected.iter().map(|p| p.file_name().unwrap().to_owned()).collect();
+    rejected.sort();
+    assert_eq!(rejected, ["img2.jpg", "img5.HEIC"]);
+    // Several inputs: a folder's rejected photo is left out, a named one is exported.
+    let r = run_on(d, &["a", "img2.jpg"], "out2", &Options::default()).unwrap();
+    assert_eq!(listing(&d.join("out2")), ["a/img1.jpg", "img2.jpg"]);
+    assert_eq!(r.rejected.len(), 1);
+    // One named photo to a file.
+    run_on(d, &["img2.jpg"], "c.jpg", &Options::default()).unwrap();
+    assert!(d.join("c.jpg").is_file());
+    // `starred` doesn't list them: they aren't starred either.
+    rating::star(&d.join("in/a/img1.png"), true).unwrap();
+    let r = run_on(d, &[""], "out3", &Options { starred: true, ..Options::default() }).unwrap();
+    assert_eq!((listing(&d.join("out3")), r.rejected.len()), (vec!["a/img1.jpg".to_string()], 0));
+}
+
+#[test]
 fn edits_given_or_none() {
     let dir = tree(&[("img2.jpg", "img2.jpg")]);
     let d = dir.path();

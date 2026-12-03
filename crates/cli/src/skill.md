@@ -37,10 +37,12 @@ keeps its untouched original in a backup, so any save can be reverted.
   the rendered result under the photo's name. Later saves render from that original again, so quality
   never degrades and edits never stack up: each save replaces the previous result.
 - `pcr revert` moves the original back, byte for byte, and deletes the sidecar.
-- The star (a photo worth keeping) is XMP `xmp:Rating` 1, unstarred 0. JPEG and WebP carry it in the
-  file (only the XMP packet changes, mtime kept); other formats in a `<photo>.xmp` sidecar next to it.
-  Save and revert carry it over to the new file. `pcr list DIR --starred` lists the starred photos,
-  `pcr info` shows `star` and `rating`.
+- The star (a photo worth keeping) is XMP `xmp:Rating` 1, unstarred 0, rejected -1 (the odd photo
+  out of a set to keep: exporting its folder leaves it out). JPEG and WebP carry it in the file (only
+  the XMP packet changes, mtime kept); other formats in a `<photo>.xmp` sidecar next to it. Save and
+  revert carry it over to the new file. `pcr star FILE...` stars, `--reject` rejects, `--off` clears
+  either. `pcr list DIR --starred` lists the starred photos, `pcr info` shows `star`, `rejected` and
+  `rating`.
 - Saving keeps the format for JPEG (original quantisation tables, raised to at least quality 95), PNG
   and WebP. AVIF, HEIC, BMP and GIF photos become JPEG: `IMG.HEIC` turns into `IMG.jpg`, the `path` in
   the save report is the new name, and the sidecar and backup keep the original name. Save refuses
@@ -196,7 +198,8 @@ Rules, the same for every input:
   photo goes into `OUT/`. One photo with a folder `-o` lands in `OUT/<name>.jpg`.
 - Sub-folders are mirrored; hidden ones (`.photo-cruiser/`) are skipped, folders with nothing to
   export aren't created. `--starred` keeps only starred photos, also the ones named directly;
-  without it every photo is exported.
+  without it every photo is exported except the rejected ones in the input folders (listed in
+  `rejected`; a rejected photo named directly is exported).
 - Edits: each photo's own (saved or not). `--no-edits` exports the originals. `--edits FILE` uses
   that stack instead, and only works with exactly one photo as input (exit 1 `usage` otherwise).
 - Every folder output is a JPEG (archive preset: mozjpeg, progressive, quality 92; `--quality N`

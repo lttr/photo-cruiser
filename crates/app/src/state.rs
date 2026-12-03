@@ -1023,6 +1023,17 @@ impl State {
                 self.ratings.insert(path.clone(), if rating::is_starred(r) { 0 } else { 1 });
                 self.enqueue(Queued::Star(path));
             }
+            Action::ToggleReject => {
+                let Some(path) = self.current_path().map(Path::to_path_buf) else {
+                    return self.error_effect("toggle_reject: no photo");
+                };
+                let r = match self.ratings.get(&path) {
+                    Some(r) => *r,
+                    None => rating::read(&path).unwrap_or(0),
+                };
+                self.ratings.insert(path.clone(), if rating::is_rejected(r) { 0 } else { -1 });
+                self.enqueue(Queued::Star(path));
+            }
             Action::ToggleStarredOnly => {
                 self.starred_only = !self.starred_only;
                 self.sync_filter();
@@ -1481,7 +1492,7 @@ impl State {
             IoDone::Starred(path, Err(e)) => {
                 // Read again what the file has.
                 self.ratings.remove(&path);
-                self.error(format!("cannot star: {e}"));
+                self.error(format!("cannot rate: {e}"));
             }
         }
         if self.io_idle() {
@@ -1880,10 +1891,24 @@ impl State {
         self.current_path().and_then(|p| self.ratings.get(p)).map(|r| rating::is_starred(*r))
     }
 
+    /// The current photo is rejected (`None` while its rating is read).
+    pub fn rejected(&self) -> Option<bool> {
+        self.current_path().and_then(|p| self.ratings.get(p)).map(|r| rating::is_rejected(*r))
+    }
+
     /// Photo `index` (of [`State::folder`]) is starred, as far as known.
     pub fn starred(&self, index: usize) -> bool {
+        self.rating_at(index).is_some_and(rating::is_starred)
+    }
+
+    /// Photo `index` (of [`State::folder`]) is rejected, as far as known.
+    pub fn rejected_at(&self, index: usize) -> bool {
+        self.rating_at(index).is_some_and(rating::is_rejected)
+    }
+
+    fn rating_at(&self, index: usize) -> Option<i8> {
         let path = self.folder.as_ref().and_then(|f| f.entries.get(index)).map(|e| &e.path);
-        path.and_then(|p| self.ratings.get(p)).is_some_and(|r| rating::is_starred(*r))
+        path.and_then(|p| self.ratings.get(p)).copied()
     }
 
     /// The next photos whose ratings to read (those on screen first, then in order), one
@@ -2041,6 +2066,9 @@ impl State {
             (Some(false), true) => s += " · star removed",
             _ => {}
         }
+        if self.rejected() == Some(true) {
+            s += " · rejected";
+        }
         if self.original_handle().is_some() {
             s += " · original, without edits";
         }
@@ -2126,6 +2154,7 @@ impl State {
             original: self.original_handle().is_some(),
             zoom: self.zoom,
             star: self.star(),
+            rejected: self.rejected(),
             starred_only: self.starred_only,
             filtered: self.filtered,
             dirty: self.dirty(),
@@ -2206,6 +2235,8 @@ pub struct Dump {
     pub zoom: Zoom,
     /// It is starred (`null` while its rating is read).
     pub star: Option<bool>,
+    /// It is rejected (`null` while its rating is read).
+    pub rejected: Option<bool>,
     /// Only starred photos are asked for (`starred_only`) / listed (`filtered`).
     pub starred_only: bool,
     pub filtered: bool,

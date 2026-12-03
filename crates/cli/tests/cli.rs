@@ -196,6 +196,7 @@ fn export_jpeg_with_edits() {
             "inputs",
             "ms",
             "output",
+            "rejected",
             "source_bytes",
             "unreadable"
         ]
@@ -296,6 +297,26 @@ fn export_folder_json_and_partial_failure() {
         (Some(100), Some(75), Some(true))
     );
     assert_eq!(png["sampling"], "4:4:4");
+
+    // A rejected photo is left out of a folder export, and said so.
+    let v = run_json(&["star", "--reject", &format!("{i}/sub/img1.png"), "--json"], 0);
+    assert_eq!(
+        (v["photos"][0]["rating"].as_i64(), v["photos"][0]["rejected"].as_bool()),
+        (Some(-1), Some(true))
+    );
+    let v = run_json(&["info", &format!("{i}/sub/img1.png"), "--json"], 0);
+    assert_eq!(
+        (v["rating"].as_i64(), v["rejected"].as_bool(), v["star"].as_bool()),
+        (Some(-1), Some(true), Some(false))
+    );
+    std::fs::remove_file(input.join("img12-broken.jpg")).unwrap(); // a temp copy
+    let out3 = dir.path().join("out3");
+    let res = pcr().args(["export", i, "-o", out3.to_str().unwrap()]).assert().code(0).get_output().clone();
+    assert!(String::from_utf8_lossy(&res.stdout).contains("1 rejected photo left out"));
+    assert!(out3.join("img2.jpg").is_file() && !out3.join("sub/img1.jpg").exists());
+    pcr().args(["star", "--reject", "--off", &format!("{i}/sub/img1.png")]).assert().code(1);
+    pcr().args(["star", "--off", &format!("{i}/sub/img1.png")]).assert().success();
+    assert_eq!(run_json(&["info", &format!("{i}/sub/img1.png"), "--json"], 0)["rating"].as_i64(), Some(0));
 }
 
 #[test]

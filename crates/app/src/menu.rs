@@ -11,6 +11,7 @@ pub enum Item {
     /// Grid ↔ photo.
     Switch,
     Star,
+    Reject,
     StarredOnly,
     Crop,
     Save,
@@ -26,7 +27,7 @@ pub enum Item {
 }
 
 /// Top to bottom.
-pub const ITEMS: [Item; 15] = [
+pub const ITEMS: [Item; 16] = [
     Item::OpenFolder,
     Item::Switch,
     Item::Crop,
@@ -34,6 +35,7 @@ pub const ITEMS: [Item; 15] = [
     Item::ResetEdits,
     Item::Revert,
     Item::Star,
+    Item::Reject,
     Item::StarredOnly,
     Item::Fullscreen,
     Item::Names,
@@ -52,6 +54,8 @@ impl Item {
             Item::Switch => "All photos",
             Item::Star if s.star() == Some(true) => "Remove star",
             Item::Star => "Star",
+            Item::Reject if s.rejected() == Some(true) => "Remove reject",
+            Item::Reject => "Reject",
             Item::StarredOnly if s.starred_only => "Show all photos",
             Item::StarredOnly => "Show starred only",
             Item::Crop if s.mode == Mode::Crop => "Stop cropping",
@@ -78,6 +82,7 @@ impl Item {
             Item::Switch if s.view == View::Grid => "Enter",
             Item::Switch => "Esc",
             Item::Star => "1",
+            Item::Reject => "Shift+X",
             Item::StarredOnly => "Ctrl+1",
             Item::Crop => "C",
             Item::Save => "Ctrl+S",
@@ -98,6 +103,7 @@ impl Item {
             Item::Switch if s.view == View::Grid => Action::ShowPhoto { index: None }.into(),
             Item::Switch => Action::ShowGrid.into(),
             Item::Star => Action::ToggleStar.into(),
+            Item::Reject => Action::ToggleReject.into(),
             Item::StarredOnly => Action::ToggleStarredOnly.into(),
             Item::Crop => Action::ToggleCrop.into(),
             Item::Save => Action::Save.into(),
