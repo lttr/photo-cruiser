@@ -8,7 +8,7 @@
 //! output extension, a read-only folder or a taken name on save, missing `photo-cruiser`
 //! binary), 3 decode (corrupt or unsupported input image, invalid edits JSON, a crop that
 //! is empty after clamping to the image, an animated or 16-bit image on save), 4 some
-//! photos of an `export-tree` failed (the others are exported; see the report).
+//! photos of an `export` failed (the others are exported; see the report).
 
 mod skill;
 
@@ -16,7 +16,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use photo_cruiser_core::adjust;
 use photo_cruiser_core::catalog;
 use photo_cruiser_core::export::{self, OutFormat};
-use photo_cruiser_core::export_tree;
+use photo_cruiser_core::export_batch;
 use photo_cruiser_core::info::Field;
 use photo_cruiser_core::rating;
 use photo_cruiser_core::render::{self, RenderOpts};
@@ -31,8 +31,8 @@ use std::time::Instant;
 const AFTER_HELP: &str = "\
 --json prints pretty JSON to stdout; on failure {\"error\": {\"kind\", \"message\"}}.
 Exit codes: 0 ok, 1 usage, 2 I/O (incl. encode, unsupported output format, read-only
-folder, name taken, export folder not empty), 3 decode (incl. unsupported input, invalid edits JSON, crop outside
-the image, animated or 16-bit image), 4 export-tree exported some photos but not all.";
+folder, name taken, export output taken or not empty), 3 decode (incl. unsupported input, invalid edits JSON, crop outside
+the image, animated or 16-bit image), 4 export failed for some photos (see the report).";
 
 #[derive(Parser)]
 #[command(name = "pcr", version, about = "Photo Cruiser command line", after_help = AFTER_HELP)]
@@ -100,42 +100,36 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Export a photo at full resolution with its edits applied, to a new file. Starts from
-    /// the original (the backup, if the photo was saved).
+    /// Export photos and folders with their edits applied, as archive JPEGs (mozjpeg,
+    /// quality 92, longest side at most 4032 px) with EXIF, colour profile, star and file time
+    /// kept. Edited photos render once from their original. Unedited JPEGs within the size
+    /// limit are copied unless re-encoding makes them at least 20 % smaller. `-o` is a file
+    /// for exactly one photo and an output ending in `.jpg`, `.jpeg` or `.png` (it must not
+    /// exist); otherwise a folder, created if missing, empty if it exists. One folder goes
+    /// straight into it with its sub-folders; with several inputs each folder becomes
+    /// `OUT/<folder name>/` and each photo goes into `OUT/`. Hidden folders are skipped.
     Export {
-        file: PathBuf,
-        /// Edit stack JSON, instead of the photo's own edits.
-        #[arg(long, conflicts_with = "no_edits")]
-        edits: Option<PathBuf>,
-        /// Ignore the photo's own edits.
-        #[arg(long)]
-        no_edits: bool,
-        #[arg(short, long)]
+        /// Photos and folders.
+        #[arg(required = true, value_name = "INPUT")]
+        inputs: Vec<PathBuf>,
+        /// The output file or folder.
+        #[arg(short, long, value_name = "OUT")]
         output: PathBuf,
-        /// JPEG quality 1-100.
-        #[arg(long, default_value_t = export::ARCHIVE_QUALITY, value_parser = clap::value_parser!(u8).range(1..=100))]
-        quality: u8,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Export a folder tree into a new or empty folder: the same sub-folders, each photo as
-    /// an archive JPEG with its edits applied, EXIF, colour profile, star and file time
-    /// kept. Edited photos render once from their original. Unedited JPEGs are copied
-    /// unless re-encoding makes them at least 20 % smaller. Hidden folders are skipped.
-    ExportTree {
-        dir: PathBuf,
-        /// The output folder: created if missing, must be empty if it exists.
-        #[arg(short, long)]
-        output: PathBuf,
-        /// Only starred photos.
+        /// Only starred photos, also the ones named directly.
         #[arg(long)]
         starred: bool,
-        /// JPEG quality 1-100 (default: the archive preset).
+        /// JPEG quality 1-100 (default: the archive preset, 92).
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
         quality: Option<u8>,
         /// Scale photos down to this longer side; 0 keeps every photo's size.
-        #[arg(long, value_name = "N", default_value_t = export_tree::MAX_SIDE)]
+        #[arg(long, value_name = "N", default_value_t = export_batch::MAX_SIDE)]
         max_side: u32,
+        /// Edit stack JSON, instead of the photo's own edits. Only with exactly one photo.
+        #[arg(long, conflicts_with = "no_edits")]
+        edits: Option<PathBuf>,
+        /// Ignore the photos' own edits: export their originals.
+        #[arg(long)]
+        no_edits: bool,
         #[arg(long)]
         json: bool,
     },
@@ -247,7 +241,6 @@ fn main() -> ExitCode {
         | Cmd::Star { json, .. }
         | Cmd::Render { json, .. }
         | Cmd::Export { json, .. }
-        | Cmd::ExportTree { json, .. }
         | Cmd::Edits { json, .. }
         | Cmd::Save { json, .. }
         | Cmd::Revert { json, .. }
@@ -278,12 +271,24 @@ fn run(cmd: Cmd) -> Result<ExitCode, Fail> {
             }
             write_rendered(&file, &stack, &adjust, max_side, &output, 90, json)?
         }
-        Cmd::Export { file, edits, no_edits, output, quality, json } => {
-            let stack = stack_for(&file, edits.as_deref(), no_edits)?;
-            write_rendered(&file, &stack, &[], None, &output, quality, json)?
-        }
-        Cmd::ExportTree { dir, output, starred, quality, max_side, json } => {
-            return export_tree(&dir, &output, starred, quality, max_side, json);
+        Cmd::Export { inputs, output, starred, quality, max_side, edits, no_edits, json } => {
+            let edits = match (edits, no_edits) {
+                (Some(path), _) => match &inputs[..] {
+                    [photo] if !photo.is_dir() => export_batch::Edits::Stack(read_edits(&path)?),
+                    _ => return Err(Fail::new(1, "usage", "--edits needs exactly one photo as input")),
+                },
+                (None, true) => export_batch::Edits::None,
+                (None, false) => export_batch::Edits::Own,
+            };
+            let defaults = export_batch::Options::default();
+            let opts = export_batch::Options {
+                starred,
+                quality: quality.unwrap_or(defaults.quality),
+                max_side: (max_side > 0).then_some(max_side),
+                edits,
+                ..defaults
+            };
+            return export(&inputs, &output, &opts, json);
         }
         Cmd::Edits { file, json } => show_edits(&file, json)?,
         Cmd::Save { file, edits, json } => {
@@ -621,22 +626,19 @@ fn parse_adjust(s: &str) -> Result<(Tool, Option<f32>), String> {
     }
 }
 
-fn export_tree(
-    dir: &Path,
+fn export(
+    inputs: &[PathBuf],
     output: &Path,
-    starred: bool,
-    quality: Option<u8>,
-    max_side: u32,
+    opts: &export_batch::Options,
     json: bool,
 ) -> Result<ExitCode, Fail> {
-    let defaults = export_tree::Options::default();
-    let opts = export_tree::Options {
-        starred,
-        quality: quality.unwrap_or(defaults.quality),
-        max_side: (max_side > 0).then_some(max_side),
-        ..defaults
-    };
-    let r = export_tree::export_tree(dir, output, &opts)?;
+    // Own edits changed by another program are ignored, with the warning other commands give.
+    if let (export_batch::Edits::Own, [photo]) = (&opts.edits, inputs)
+        && photo.is_file()
+    {
+        load_edits(photo)?;
+    }
+    let r = export_batch::export(inputs, output, opts)?;
     if json {
         print_json(&r);
     } else {

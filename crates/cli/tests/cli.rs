@@ -135,9 +135,11 @@ fn export_crop_outside_image_fails() {
             out.to_str().unwrap(),
             "--json",
         ],
-        3,
+        4,
     );
-    assert_eq!(v["error"]["kind"], "empty_crop");
+    // A failed photo, in the report like any other export.
+    assert_eq!((v["count"].as_u64(), v["failed"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(v["files"][0]["error"]["kind"], "empty_crop");
     assert!(!out.exists());
 }
 
@@ -174,9 +176,65 @@ fn export_jpeg_with_edits() {
         ],
         0,
     );
-    assert_eq!((v["width"].as_u64(), v["height"].as_u64()), (Some(200), Some(120)));
+    let f = &v["files"][0];
+    assert_eq!((f["width"].as_u64(), f["height"].as_u64()), (Some(200), Some(120)));
+    assert_eq!((&f["action"], &f["reason"]), (&json!("encoded"), &json!("edited")));
     let img = image::open(&out).unwrap();
     assert_eq!((img.width(), img.height()), (200, 120));
+
+    // The report has the same shape as for a folder.
+    let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "bytes",
+            "copied",
+            "count",
+            "encoded",
+            "failed",
+            "files",
+            "inputs",
+            "ms",
+            "output",
+            "source_bytes",
+            "unreadable"
+        ]
+    );
+
+    // Never overwritten.
+    let before = std::fs::read(&out).unwrap();
+    let v = run_json(&["export", &fixture("img2.jpg"), "-o", out.to_str().unwrap(), "--json"], 2);
+    assert_eq!(v["error"]["kind"], "name_taken");
+    assert_eq!(std::fs::read(&out).unwrap(), before);
+
+    // `--edits` needs exactly one photo.
+    let o = dir.path().join("two").to_string_lossy().into_owned();
+    let e = edits.to_str().unwrap();
+    let v = run_json(
+        &["export", &fixture("img2.jpg"), &fixture("img1.png"), "--edits", e, "-o", &o, "--json"],
+        1,
+    );
+    assert_eq!(v["error"]["kind"], "usage");
+    run_json(&["export", &fixture(""), "--edits", e, "-o", &o, "--json"], 1);
+    assert!(!Path::new(&o).exists());
+}
+
+#[test]
+fn export_one_photo_web_sized() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("hero.jpg");
+    let o = out.to_str().unwrap();
+    let v = run_json(
+        &["export", &fixture("img5.HEIC"), "-o", o, "--max-side", "200", "--quality", "80", "--json"],
+        0,
+    );
+    let f = &v["files"][0];
+    assert_eq!((&f["action"], &f["resized"]), (&json!("encoded"), &json!(true)));
+    assert_eq!(f["width"].as_u64().unwrap().max(f["height"].as_u64().unwrap()), 200);
+    let img = image::open(&out).unwrap();
+    assert_eq!(img.width().max(img.height()), 200);
+    // `export-tree` is gone.
+    pcr().args(["export-tree", &fixture(""), "-o", "x"]).assert().code(1);
 }
 
 #[test]
@@ -196,7 +254,7 @@ fn export_keeps_exif() {
 }
 
 #[test]
-fn export_tree_json_and_partial_failure() {
+fn export_folder_json_and_partial_failure() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("in");
     std::fs::create_dir_all(input.join("sub")).unwrap();
@@ -208,8 +266,7 @@ fn export_tree_json_and_partial_failure() {
 
     std::fs::write(input.join("sub/clip.MOV"), b"x").unwrap();
     let o = out.to_str().unwrap();
-    let res =
-        pcr().args(["export-tree", i, "-o", o, "--starred", "--json"]).assert().code(0).get_output().clone();
+    let res = pcr().args(["export", i, "-o", o, "--starred", "--json"]).assert().code(0).get_output().clone();
     let v: Value = serde_json::from_slice(&res.stdout).unwrap();
     assert_eq!((v["count"].as_u64(), v["failed"].as_u64()), (Some(2), Some(0)));
     assert!(v["unreadable"][0].as_str().unwrap().ends_with("sub/clip.MOV"));
@@ -222,13 +279,13 @@ fn export_tree_json_and_partial_failure() {
     assert_eq!(f.unwrap()["action"], "encoded");
 
     // Not empty now.
-    let v = run_json(&["export-tree", i, "-o", out.to_str().unwrap(), "--json"], 2);
+    let v = run_json(&["export", i, "-o", out.to_str().unwrap(), "--json"], 2);
     assert_eq!(v["error"]["kind"], "not_empty");
 
     // A broken photo: the rest is exported, exit 4, the report says which failed.
     std::fs::copy(fixtures().join("img12-broken.jpg"), input.join("img12-broken.jpg")).unwrap();
     let out2 = dir.path().join("out2");
-    let v = run_json(&["export-tree", i, "-o", out2.to_str().unwrap(), "--max-side", "100", "--json"], 4);
+    let v = run_json(&["export", i, "-o", out2.to_str().unwrap(), "--max-side", "100", "--json"], 4);
     assert_eq!((v["count"].as_u64(), v["failed"].as_u64()), (Some(4), Some(1)));
     assert!(out2.join("sub/img1.jpg").is_file());
     let png =
@@ -349,7 +406,8 @@ fn edits_save_revert() {
     // Export uses the sidecar and renders from the backup: cropped once, not twice.
     let out = dir.path().join("out.png").to_string_lossy().into_owned();
     let v = json_in(&dir, &["export", photo, "-o", &out, "--json"], 0);
-    assert_eq!((&v["width"], &v["height"]), (&json!(100), &json!(80)));
+    assert_eq!((&v["files"][0]["width"], &v["files"][0]["height"]), (&json!(100), &json!(80)));
+    std::fs::remove_file(&out).unwrap();
     let v = json_in(&dir, &["render", photo, "--no-edits", "-o", &out, "--json"], 0);
     assert_eq!((&v["width"], &v["height"]), (&json!(320), &json!(240)), "the original");
 

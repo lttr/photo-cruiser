@@ -14,7 +14,7 @@ pub mod dehaze;
 pub mod edit;
 pub mod error;
 pub mod export;
-pub mod export_tree;
+pub mod export_batch;
 pub mod geom;
 pub mod info;
 pub mod justified;

@@ -39,7 +39,7 @@ pub enum Encoding {
         lossless: bool,
         quality: u8,
     },
-    /// The archive JPEG of `pcr export-tree` and `pcr export` ([`ARCHIVE_QUALITY`]).
+    /// The archive JPEG of `pcr export` ([`ARCHIVE_QUALITY`]).
     /// `sampling` as in [`JpegSettings::sampling`]: (1, 1) 4:4:4, (2, 1) 4:2:2, else 4:2:0.
     Archive {
         quality: u8,

@@ -1,8 +1,8 @@
-//! `export_tree` on temp copies of the fixtures (never on `fixtures/`).
+//! `export_batch::export` on temp copies of the fixtures (never on `fixtures/`).
 
 use photo_cruiser_core::decode::{self, Metadata};
 use photo_cruiser_core::export::{self, Encoding};
-use photo_cruiser_core::export_tree::{FileReport, Options, Report, export_tree};
+use photo_cruiser_core::export_batch::{Edits, FileReport, Options, Report, export};
 use photo_cruiser_core::meta;
 use photo_cruiser_core::render::{self, RenderOpts};
 use photo_cruiser_core::{EditStack, Error, Op, Rect, probe, rating, store};
@@ -24,7 +24,7 @@ fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 fn run(dir: &Path, opts: &Options) -> Report {
-    export_tree(&dir.join("in"), &dir.join("out"), opts).unwrap()
+    export(&[dir.join("in")], &dir.join("out"), opts).unwrap()
 }
 
 fn file<'a>(r: &'a Report, rel: &str) -> &'a FileReport {
@@ -80,23 +80,22 @@ fn output_must_be_new_or_empty() {
     let out = dir.path().join("out");
     std::fs::create_dir(&out).unwrap();
     std::fs::write(out.join("old.txt"), "x").unwrap();
-    let e = export_tree(&dir.path().join("in"), &out, &Options::default()).unwrap_err();
+    let e = export(&[dir.path().join("in")], &out, &Options::default()).unwrap_err();
     assert!(matches!(e, Error::NotEmpty { .. }), "{e}");
     assert_eq!(listing(&out), ["old.txt"], "nothing written");
 
     // Exporting a folder into itself is refused too, and so is a file as the output.
-    let e = export_tree(&dir.path().join("in"), &dir.path().join("in"), &Options::default()).unwrap_err();
+    let e = export(&[dir.path().join("in")], &dir.path().join("in"), &Options::default()).unwrap_err();
     assert!(matches!(e, Error::NotEmpty { .. }), "{e}");
-    let e = export_tree(&dir.path().join("in"), &out.join("old.txt"), &Options::default()).unwrap_err();
+    let e = export(&[dir.path().join("in")], &out.join("old.txt"), &Options::default()).unwrap_err();
     assert!(matches!(e, Error::NotEmpty { .. }), "{e}");
 
     // An empty folder is fine; a missing one is created; a missing parent is an error.
     std::fs::create_dir(dir.path().join("empty")).unwrap();
-    export_tree(&dir.path().join("in"), &dir.path().join("empty"), &Options::default()).unwrap();
-    export_tree(&dir.path().join("in"), &dir.path().join("new"), &Options::default()).unwrap();
+    export(&[dir.path().join("in")], &dir.path().join("empty"), &Options::default()).unwrap();
+    export(&[dir.path().join("in")], &dir.path().join("new"), &Options::default()).unwrap();
     assert!(dir.path().join("new/img2.jpg").is_file());
-    let e =
-        export_tree(&dir.path().join("in"), &dir.path().join("no/such"), &Options::default()).unwrap_err();
+    let e = export(&[dir.path().join("in")], &dir.path().join("no/such"), &Options::default()).unwrap_err();
     assert_eq!(e.kind(), "io");
 }
 
@@ -271,7 +270,7 @@ fn files_pcr_cant_read_are_listed() {
     let rel: Vec<_> = r
         .unreadable
         .iter()
-        .map(|p| p.strip_prefix(&r.source).unwrap().to_string_lossy().into_owned())
+        .map(|p| p.strip_prefix(&r.inputs[0]).unwrap().to_string_lossy().into_owned())
         .collect();
     assert_eq!(rel, ["clip.MOV", "a/notes.txt", "a/scan.tif"], "sidecars and hidden files aren't listed");
     assert_eq!((r.count, r.failed), (1, 0), "a warning, not a failure");
@@ -296,4 +295,118 @@ fn a_star_that_cant_be_written_fails_the_photo() {
     assert_eq!((r.count, r.failed), (1, 1));
     assert_eq!(file(&r, "q75.jpg").error.as_ref().unwrap().kind, "decode");
     assert_eq!(listing(&dir.path().join("out")), Vec::<String>::new(), "nothing left behind");
+}
+
+/// Export the photos under `dir/in` named `inputs` to `dir/<output>`.
+fn run_on(dir: &Path, inputs: &[&str], output: &str, opts: &Options) -> Result<Report, Error> {
+    let inputs: Vec<PathBuf> = inputs.iter().map(|i| dir.join("in").join(i)).collect();
+    export(&inputs, &dir.join(output), opts)
+}
+
+#[test]
+fn one_photo_to_a_file() {
+    let dir = tree(&[("save/q75.jpg", "q75.jpg"), ("save/q98.jpg", "q98.jpg"), ("img5.HEIC", "img5.HEIC")]);
+    let d = dir.path();
+    // An unedited JPEG that wouldn't shrink enough: copied byte for byte, under the new name.
+    let r = run_on(d, &["q75.jpg"], "a.jpg", &Options::default()).unwrap();
+    assert_eq!((r.count, r.copied), (1, 1));
+    assert_eq!(r.files[0].output, d.join("a.jpg"));
+    assert_eq!(std::fs::read(d.join("a.jpg")).unwrap(), std::fs::read(d.join("in/q75.jpg")).unwrap());
+
+    // `--quality` asks for a smaller one.
+    let r = run_on(d, &["q75.jpg"], "b.JPEG", &Options { quality: 50, ..Options::default() }).unwrap();
+    assert_eq!((r.files[0].action, r.files[0].reason), ("encoded", "smaller"));
+    assert!(r.bytes < r.source_bytes);
+
+    // HEIC to JPEG, with the size capped: longer side 160.
+    let r =
+        run_on(d, &["img5.HEIC"], "c.jpg", &Options { max_side: Some(160), ..Options::default() }).unwrap();
+    let p = probe(&d.join("c.jpg")).unwrap();
+    assert_eq!((p.format, p.width.max(p.height)), (decode::Format::Jpeg, 160));
+    assert_eq!((r.files[0].reason, r.files[0].resized), ("converted", true));
+
+    // PNG: never a copy, capped too.
+    let r = run_on(d, &["q98.jpg"], "d.png", &Options { max_side: Some(100), ..Options::default() }).unwrap();
+    let f = &r.files[0];
+    assert_eq!((f.action, f.reason, f.sampling), ("encoded", "converted", "4:4:4"));
+    let p = probe(&d.join("d.png")).unwrap();
+    assert_eq!((p.format, p.width.max(p.height)), (decode::Format::Png, 100));
+    assert_eq!((f.width, f.height), (p.width, p.height));
+    assert!(!d.join(".d.png.pc-tmp.xmp").exists() && !d.join(".d.png.pc-tmp").exists());
+}
+
+#[test]
+fn an_existing_output_file_is_refused() {
+    let dir = tree(&[("img2.jpg", "img2.jpg")]);
+    let d = dir.path();
+    std::fs::write(d.join("taken.jpg"), "keep me").unwrap();
+    let e = run_on(d, &["img2.jpg"], "taken.jpg", &Options::default()).unwrap_err();
+    assert!(matches!(e, Error::NameTaken { .. }), "{e}");
+    assert_eq!(std::fs::read(d.join("taken.jpg")).unwrap(), b"keep me");
+    let e = run_on(d, &["img2.jpg"], "no/such.jpg", &Options::default()).unwrap_err();
+    assert_eq!(e.kind(), "io");
+    let e = run_on(d, &["nope.jpg"], "x.jpg", &Options::default()).unwrap_err();
+    assert_eq!(e.kind(), "io");
+}
+
+#[test]
+fn one_photo_into_a_folder() {
+    let dir = tree(&[("img5.HEIC", "img5.HEIC")]);
+    let r = run_on(dir.path(), &["img5.HEIC"], "out", &Options::default()).unwrap();
+    assert_eq!(listing(&dir.path().join("out")), ["img5.jpg"]);
+    assert_eq!(r.count, 1);
+}
+
+#[test]
+fn several_inputs_folders_by_name_photos_on_top() {
+    let dir = tree(&[
+        ("img2.jpg", "x/a/img2.jpg"),
+        ("img1.png", "x/a/sub/img1.png"),
+        ("img2.jpg", "y/a/img2.jpg"),
+        ("img5.HEIC", "p.HEIC"),
+        ("img2.jpg", "p.jpg"),
+    ]);
+    let r = run_on(dir.path(), &["x/a", "p.HEIC", "y/a", "p.jpg"], "out", &Options::default()).unwrap();
+    assert_eq!(
+        listing(&dir.path().join("out")),
+        ["a (2)/img2.jpg", "a/img2.jpg", "a/sub/img1.jpg", "p (2).jpg", "p.jpg"]
+    );
+    assert_eq!((r.count, r.failed, r.inputs.len()), (5, 0, 4));
+    assert!(file(&r, "p.HEIC").renamed && !file(&r, "p.jpg").renamed);
+    assert!(file(&r, "y/a/img2.jpg").output.ends_with("a (2)/img2.jpg"));
+}
+
+#[test]
+fn starred_filters_a_named_photo() {
+    let dir = tree(&[("img2.jpg", "img2.jpg"), ("img1.png", "img1.png")]);
+    let d = dir.path();
+    rating::star(&d.join("in/img1.png"), true).unwrap();
+    let starred = Options { starred: true, ..Options::default() };
+    let r = run_on(d, &["img2.jpg"], "a.jpg", &starred).unwrap();
+    assert_eq!(r.count, 0);
+    assert!(!d.join("a.jpg").exists());
+    let r = run_on(d, &["img2.jpg", "img1.png"], "out", &starred).unwrap();
+    assert_eq!(listing(&d.join("out")), ["img1.jpg"]);
+    assert_eq!(r.count, 1);
+    // The star of a PNG output goes into its sidecar.
+    run_on(d, &["img1.png"], "b.png", &starred).unwrap();
+    assert!(rating::is_starred(rating::read(&d.join("b.png")).unwrap()));
+}
+
+#[test]
+fn edits_given_or_none() {
+    let dir = tree(&[("img2.jpg", "img2.jpg")]);
+    let d = dir.path();
+    let photo = d.join("in/img2.jpg");
+    store::store_stack(&photo, &EditStack::default().with(Op::Crop(Rect::new(0.0, 0.0, 100.0, 50.0))))
+        .unwrap();
+    let crop = EditStack::default().with(Op::Crop(Rect::new(0.0, 0.0, 60.0, 40.0)));
+    let given = Options { edits: Edits::Stack(crop), ..Options::default() };
+    let r = run_on(d, &["img2.jpg"], "given.jpg", &given).unwrap();
+    assert_eq!((r.files[0].width, r.files[0].height, r.files[0].reason), (60, 40, "edited"));
+    let r =
+        run_on(d, &["img2.jpg"], "none.jpg", &Options { edits: Edits::None, ..Options::default() }).unwrap();
+    assert_eq!((r.files[0].width, r.files[0].height), (320, 240));
+    let r = run_on(d, &["img2.jpg"], "own.jpg", &Options::default()).unwrap();
+    assert_eq!((r.files[0].width, r.files[0].height), (100, 50));
 }

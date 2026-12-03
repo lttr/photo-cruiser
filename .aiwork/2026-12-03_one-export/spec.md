@@ -1,5 +1,5 @@
 ---
-status: not-started
+status: agent-done
 references:
   - "Replaces the command of: ../2026-11-17_batch-export/spec.md"
 ---
@@ -88,3 +88,19 @@ same shape for every call, also for one photo to a file; today's `export --json`
   export matches what `export-tree` produced before (same files, names, sizes) on
   `fixtures/`; `pcr export-tree` is gone from `pcr --help`.
 - `pcr skill` output describes only the new command.
+
+## Implementation notes
+
+- Core: `export_tree.rs` renamed to `export_batch.rs`; entry point `export_batch::export(inputs, output, opts)`,
+  with `Options::edits` (`Edits::Own` / `None` / `Stack`). `--edits` with anything but one photo is checked in
+  the CLI (exit 1 `usage`).
+- Report: `source` (one folder) became `inputs` (absolute paths, in order); everything else is unchanged.
+- A single photo that fails (e.g. a crop outside the image) is now exit 4 with the error in the report, not
+  exit 3, as the spec's "same report for every call" implies.
+- A PNG output's star goes into a `<out>.png.xmp` sidecar, written after the rename. The report's `sampling`
+  for a PNG is `4:4:4`.
+- `name_taken` message made neutral ("already exists; it is never overwritten"), since export uses it too.
+- By hand: no HEVC encoder on this machine, so the large-photo check used a 4032×3024 AVIF (same libheif
+  path) with EXIF and an sRGB profile: `--max-side 1920 --quality 80` gave a 1920×1440 JPEG with EXIF
+  (orientation 1) and the profile. Fixture HEIC to a file also checked. Folder export on a copy of
+  `fixtures/` is byte-identical to the old `export-tree` (23 files).

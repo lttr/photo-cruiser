@@ -14,7 +14,7 @@ Processing photos should take as few steps as possible. Whatever the app can do 
 
 - `crates/core`: all photo logic (catalog, decoding, crop and edit stack, rendering, export). No GUI dependencies.
 - `crates/app`: the `photo-cruiser` GUI, built on [iced](https://iced.rs).
-- `crates/cli`: `pcr`, a command line front end over the same core (`list`, `info`, `star`, `render`, `export`, `export-tree`, `edits`, `save`, `revert`, `app`, `skill`). Add `--json` for machine-readable output.
+- `crates/cli`: `pcr`, a command line front end over the same core (`list`, `info`, `star`, `render`, `export`, `edits`, `save`, `revert`, `app`, `skill`). Add `--json` for machine-readable output.
 
 ## Build and run
 
@@ -53,16 +53,22 @@ Tools are applied in this order, whatever order you use them in. Hold O (or `\`)
 The last step of cull → edit → export: star the photos worth keeping, edit them, then export the starred ones as JPEGs into a new folder:
 
 ```sh
-pcr export-tree ~/Photos/2026 -o ~/Archive/2026 --starred
+pcr export ~/Photos/2026 -o ~/Archive/2026 --starred
 ```
 
-The sub-folders are mirrored. One command does everything, with these defaults:
+The sub-folders are mirrored. The same command exports single photos and several photos and folders at once. One photo for a web page:
+
+```sh
+pcr export IMG.HEIC -o hero.jpg --max-side 1920 --quality 80
+```
+
+`-o` is a file when the input is one photo and it ends in `.jpg`, `.jpeg` or `.png` (it must not exist), otherwise a folder. With several inputs, each folder becomes a sub-folder of the output named after it. One command does everything, with these defaults:
 
 | Choice | Default | Why |
 | --- | --- | --- |
-| Output folder | must be new or empty | Nothing is ever overwritten or merged. To export again, pick a new folder. |
-| Which photos | all; `--starred` for starred only | Hidden folders such as `.photo-cruiser/` are skipped. |
-| Format | JPEG | Opens everywhere. HEIC, PNG, WebP, … become `<name>.jpg`; JPEGs keep their names. |
+| Output | a new file, or a folder that is new or empty | Nothing is ever overwritten or merged. To export again, pick a new name. |
+| Which photos | all; `--starred` for starred only (also photos named directly) | Hidden folders such as `.photo-cruiser/` are skipped. |
+| Format | JPEG (`-o x.png` for one photo writes a PNG) | Opens everywhere. HEIC, PNG, WebP, … become `<name>.jpg`; JPEGs keep their names. |
 | Encoder | [`mozjpeg-rs`](https://crates.io/crates/mozjpeg-rs) 0.9 (pure Rust port of Mozilla's mozjpeg, BSD-3-Clause), preset `max_compression`: progressive, optimised scans, trellis quantisation, deringing | About 25 % smaller than the `jpeg-encoder` crate (used before, still used by Save) at the same visual quality. Progressive adds 4 % at no loss. Encoding is slower (about 0.4 s per photo on 8 cores), which is fine for an archive. Not chosen: `jpegli-rs` (AGPL-3.0, deprecated) and the C `mozjpeg` crate (same output, needs cmake and nasm). |
 | Decoding | `image` crate (JPEG via zune-jpeg, PNG, GIF, WebP, BMP); system libheif via `libheif-rs` (HEIC, AVIF) | The same decoders as the rest of the app. Progressive output was checked to decode identically with zune-jpeg and libjpeg. |
 | Scaling | `image` crate, Lanczos3 | Sharper than the quick filter the app uses for previews. |

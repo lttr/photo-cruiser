@@ -1,6 +1,12 @@
-//! Export a folder tree into a new folder: the same sub-folders, every photo (or only the
-//! starred ones) as a JPEG at archive quality, with its edits applied.
+//! Export photos and folders: each photo as a JPEG at archive quality (or one PNG), with
+//! its edits applied. The one export entry point, [`export`]; `pcr export` is a thin
+//! front end over it.
 //!
+//! - The output is a **file** when the input is exactly one photo and the output ends in
+//!   `.jpg`, `.jpeg` or `.png`; it must not exist. Otherwise it is a **folder**, new or
+//!   empty. A single folder input goes straight into it with the same sub-folders; with
+//!   several inputs each folder becomes `<output>/<folder name>/` and each photo lands in
+//!   the output folder itself.
 //! - Edited photos render from the untouched original ([`store::original`]) with their
 //!   current edit stack, so they go through one lossy step.
 //! - Unedited JPEGs are copied byte for byte, unless the archive encoding is at least
@@ -11,9 +17,9 @@
 //! - Chroma sampling follows the original (4:2:2 stays 4:2:2, PNG gets 4:4:4).
 //! - ICC and EXIF (patched like Save does), the star and the file time carry over.
 //!
-//! The output folder must be new or empty: nothing is ever overwritten. One photo failing
-//! doesn't stop the others; it is listed in the report. So are the files that aren't photos
-//! pcr can read (videos, TIFF, …), which aren't exported at all.
+//! Nothing is ever overwritten. One photo failing doesn't stop the others; it is listed in
+//! the report. So are the files in the input folders that aren't photos pcr can read
+//! (videos, TIFF, …), which aren't exported at all.
 //!
 //! The defaults ([`Options::default`]) and why: the README's "Export and archive" table, with
 //! the measurements in `.aiwork/2026-11-17_batch-export/research.md`.
@@ -25,7 +31,7 @@ use crate::render::{self, RenderOpts};
 use crate::{EditStack, Error, Result, rating, store};
 use image::RgbaImage;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -33,7 +39,7 @@ use std::time::{Instant, SystemTime};
 
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// Only photos with a star.
+    /// Only photos with a star, also the ones given directly.
     pub starred: bool,
     /// JPEG quality of the archive encoding.
     pub quality: u8,
@@ -42,6 +48,8 @@ pub struct Options {
     pub min_saving: f64,
     /// Photos with a longer side than this are scaled down to it; `None` keeps the size.
     pub max_side: Option<u32>,
+    /// Which edits to apply.
+    pub edits: Edits,
 }
 
 impl Default for Options {
@@ -51,8 +59,21 @@ impl Default for Options {
             quality: export::ARCHIVE_QUALITY,
             min_saving: MIN_SAVING,
             max_side: Some(MAX_SIDE),
+            edits: Edits::Own,
         }
     }
+}
+
+/// The edits a photo is exported with.
+#[derive(Clone, Debug, Default)]
+pub enum Edits {
+    /// Each photo's own (its sidecar), rendered from its original.
+    #[default]
+    Own,
+    /// None: the original as it is.
+    None,
+    /// This stack, on the original, for every photo (meant for a single photo).
+    Stack(EditStack),
 }
 
 /// Default [`Options::max_side`]: the long side of 12 MP phone photos (4032×3024), so they
@@ -69,7 +90,9 @@ const MAX_WORKERS: usize = 8;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
-    pub source: PathBuf,
+    /// The inputs, as absolute paths, in the order given.
+    pub inputs: Vec<PathBuf>,
+    /// The output file or folder, as given.
     pub output: PathBuf,
     /// Photos looked at (after the star filter).
     pub count: usize,
@@ -81,8 +104,9 @@ pub struct Report {
     pub bytes: u64,
     pub ms: f64,
     pub files: Vec<FileReport>,
-    /// Files under `source` that aren't photos pcr can read (videos, TIFF, RAW, documents),
-    /// so nothing was exported for them. Hidden files and [`COMPANIONS`] aren't listed.
+    /// Files in the input folders that aren't photos pcr can read (videos, TIFF, RAW,
+    /// documents), so nothing was exported for them. Hidden files and [`COMPANIONS`] aren't
+    /// listed.
     pub unreadable: Vec<PathBuf>,
 }
 
@@ -92,15 +116,16 @@ pub struct FileReport {
     pub output: PathBuf,
     /// `encoded`, `copied` or `failed`.
     pub action: &'static str,
-    /// Why: `edited`, `converted` (not a JPEG), `resized` (unedited JPEG bigger than
-    /// `max_side`), `smaller` (re-encoded unedited JPEG), `original` (copied: re-encoding
-    /// wouldn't save enough). Empty when failed.
+    /// Why: `edited`, `converted` (not a JPEG, or written as PNG), `resized` (unedited JPEG
+    /// bigger than `max_side`), `smaller` (re-encoded unedited JPEG), `original` (copied:
+    /// re-encoding wouldn't save enough). Empty when failed.
     pub reason: &'static str,
     /// Scaled down to `max_side`.
     pub resized: bool,
     pub width: u32,
     pub height: u32,
-    /// Chroma sampling of the output, kept from the original: `4:2:0`, `4:2:2`, `4:4:4`.
+    /// Chroma sampling of the output, kept from the original: `4:2:0`, `4:2:2`, `4:4:4`
+    /// (a PNG is always `4:4:4`).
     pub sampling: &'static str,
     /// The output name differs from the planned one because another photo has it.
     pub renamed: bool,
@@ -123,29 +148,92 @@ struct Job {
     source: PathBuf,
     output: PathBuf,
     renamed: bool,
+    /// Write a PNG instead of a JPEG.
+    png: bool,
 }
 
-/// Export `source` (recursively) into `output`, which must not exist or be empty. Errors
-/// only for the whole run (bad folders); a photo that fails is in the report.
-pub fn export_tree(source: &Path, output: &Path, opts: &Options) -> Result<Report> {
-    let t0 = Instant::now();
-    if !source.is_dir() {
-        return Err(Error::io(source, std::io::Error::from(std::io::ErrorKind::NotADirectory)));
+/// An input, checked and made absolute.
+enum Input {
+    Photo(PathBuf),
+    Folder(PathBuf),
+}
+
+impl Input {
+    fn path(&self) -> &Path {
+        match self {
+            Input::Photo(p) | Input::Folder(p) => p,
+        }
     }
-    let source = std::fs::canonicalize(source).map_err(|e| Error::io(source, e))?;
-    check_output(output)?;
-    std::fs::create_dir_all(output).map_err(|e| Error::io(output, e))?;
-    let output_abs = std::fs::canonicalize(output).map_err(|e| Error::io(output, e))?;
-    if output_abs == source {
-        return Err(Error::NotEmpty { path: output.to_path_buf() });
+}
+
+/// Whether `output` names a file for `inputs`: exactly one photo, and an output ending in
+/// `.jpg`, `.jpeg` or `.png`. Then it says whether that is a PNG.
+pub fn file_output(inputs: &[PathBuf], output: &Path) -> Option<bool> {
+    let [input] = inputs else { return None };
+    if input.is_dir() {
+        return None;
+    }
+    let name = output.file_name()?.to_string_lossy();
+    match catalog::extension(&name)?.as_str() {
+        "jpg" | "jpeg" => Some(false),
+        "png" => Some(true),
+        _ => None,
+    }
+}
+
+/// Export `inputs` (photos and folders, recursively) into `output`: a new file for one
+/// photo (see [`file_output`]), else a folder that must not exist or be empty. Errors only
+/// for the whole run (missing inputs, bad output); a photo that fails is in the report.
+pub fn export(inputs: &[PathBuf], output: &Path, opts: &Options) -> Result<Report> {
+    let t0 = Instant::now();
+    if inputs.is_empty() {
+        return Err(Error::io(output, std::io::Error::other("nothing to export")));
+    }
+    let mut checked = Vec::new();
+    for input in inputs {
+        let abs = std::fs::canonicalize(input).map_err(|e| Error::io(input, e))?;
+        checked.push(match abs.is_dir() {
+            true => Input::Folder(abs),
+            false => Input::Photo(abs),
+        });
     }
 
     let (mut photos, mut unreadable) = (Vec::new(), Vec::new());
-    walk(&source, &output_abs, &mut photos, &mut unreadable)?;
-    if opts.starred {
-        photos.retain(|p| rating::read(p).is_ok_and(rating::is_starred));
-    }
-    let jobs = plan(&source, output, &photos);
+    let jobs = match file_output(inputs, output) {
+        Some(png) => {
+            check_file_output(output)?;
+            photos.push((checked[0].path().to_path_buf(), PathBuf::new()));
+            filter_starred(&mut photos, opts);
+            let job = |(source, _)| Job { source, output: output.to_path_buf(), renamed: false, png };
+            photos.into_iter().map(job).collect()
+        }
+        None => {
+            check_output(output)?;
+            std::fs::create_dir_all(output).map_err(|e| Error::io(output, e))?;
+            let output_abs = std::fs::canonicalize(output).map_err(|e| Error::io(output, e))?;
+            if checked.iter().any(|i| matches!(i, Input::Folder(f) if *f == output_abs)) {
+                return Err(Error::NotEmpty { path: output.to_path_buf() });
+            }
+            if let [Input::Folder(dir)] = &checked[..] {
+                // One folder: its contents go straight into the output.
+                walk(dir, Path::new(""), &output_abs, &mut photos, &mut unreadable)?;
+            } else {
+                let mut taken = HashSet::new();
+                for input in &checked {
+                    match input {
+                        Input::Photo(p) => photos.push((p.clone(), PathBuf::new())),
+                        Input::Folder(dir) => {
+                            let name = dir.file_name().map_or("folder".into(), |n| n.to_string_lossy());
+                            let rel = unique_name(&name, "", &mut taken);
+                            walk(dir, Path::new(&rel), &output_abs, &mut photos, &mut unreadable)?;
+                        }
+                    }
+                }
+            }
+            filter_starred(&mut photos, opts);
+            plan(output, &photos)
+        }
+    };
 
     // One photo per CPU core, at most [`MAX_WORKERS`].
     let workers =
@@ -170,7 +258,7 @@ pub fn export_tree(source: &Path, output: &Path, opts: &Options) -> Result<Repor
     let count = |action| files.iter().filter(|f| f.action == action).count();
     let done = || files.iter().filter(|f| f.action != "failed");
     Ok(Report {
-        source,
+        inputs: checked.into_iter().map(|i| i.path().to_path_buf()).collect(),
         output: output.to_path_buf(),
         count: files.len(),
         encoded: count("encoded"),
@@ -184,20 +272,36 @@ pub fn export_tree(source: &Path, output: &Path, opts: &Options) -> Result<Repor
     })
 }
 
-/// `output` must be missing or an empty directory.
+fn filter_starred(photos: &mut Vec<(PathBuf, PathBuf)>, opts: &Options) {
+    if opts.starred {
+        photos.retain(|(p, _)| rating::read(p).is_ok_and(rating::is_starred));
+    }
+}
+
+/// An output file must not exist; its folder must.
+fn check_file_output(output: &Path) -> Result<()> {
+    if output.symlink_metadata().is_ok() {
+        return Err(Error::NameTaken { path: output.to_path_buf() });
+    }
+    check_parent(output)
+}
+
+fn check_parent(output: &Path) -> Result<()> {
+    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    match parent.is_dir() {
+        true => Ok(()),
+        false => Err(Error::io(parent, std::io::Error::from(std::io::ErrorKind::NotFound))),
+    }
+}
+
+/// An output folder must be missing or empty.
 fn check_output(output: &Path) -> Result<()> {
     match std::fs::read_dir(output) {
         Ok(mut entries) => match entries.next() {
             None => Ok(()),
             Some(_) => Err(Error::NotEmpty { path: output.to_path_buf() }),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            match parent.is_dir() {
-                true => Ok(()),
-                false => Err(Error::io(parent, std::io::Error::from(std::io::ErrorKind::NotFound))),
-            }
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => check_parent(output),
         Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => {
             Err(Error::NotEmpty { path: output.to_path_buf() })
         }
@@ -205,11 +309,18 @@ fn check_output(output: &Path) -> Result<()> {
     }
 }
 
-/// The photos under `dir` in natural order, each folder's photos before its sub-folders.
-/// Hidden entries (`.photo-cruiser/` too), folder symlinks and `skip` (the output, if it
-/// lies inside) are left out. Other files go to `unreadable`, except [`COMPANIONS`].
-fn walk(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>, unreadable: &mut Vec<PathBuf>) -> Result<()> {
-    out.extend(Folder::open(dir)?.entries.into_iter().map(|e| e.path));
+/// The photos under `dir` in natural order, each folder's photos before its sub-folders,
+/// each with its folder relative to the output (`rel`, then the sub-folders). Hidden
+/// entries (`.photo-cruiser/` too), folder symlinks and `skip` (the output, if it lies
+/// inside) are left out. Other files go to `unreadable`, except [`COMPANIONS`].
+fn walk(
+    dir: &Path,
+    rel: &Path,
+    skip: &Path,
+    out: &mut Vec<(PathBuf, PathBuf)>,
+    unreadable: &mut Vec<PathBuf>,
+) -> Result<()> {
+    out.extend(Folder::open(dir)?.entries.into_iter().map(|e| (e.path, rel.to_path_buf())));
     let mut subdirs: Vec<(String, PathBuf)> = Vec::new();
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     for e in std::fs::read_dir(dir).map_err(|e| Error::io(dir, e))?.filter_map(|e| e.ok()) {
@@ -232,8 +343,8 @@ fn walk(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>, unreadable: &mut Vec<Pa
     files.sort_by(|a, b| natural_cmp(&a.0, &b.0));
     unreadable.extend(files.into_iter().map(|(_, p)| p));
     subdirs.sort_by(|a, b| natural_cmp(&a.0, &b.0));
-    for (_, sub) in subdirs {
-        walk(&sub, skip, out, unreadable)?;
+    for (name, sub) in subdirs {
+        walk(&sub, &rel.join(name), skip, out, unreadable)?;
     }
     Ok(())
 }
@@ -242,37 +353,43 @@ fn walk(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>, unreadable: &mut Vec<Pa
 /// (the star carries over into the JPEG) and Apple's edit files.
 const COMPANIONS: &[&str] = &["xmp", "aae"];
 
-/// Output paths: the same relative folder, JPEG names kept, other formats as `<stem>.jpg`.
-/// A name taken already (case-insensitive) gets ` (2)`, ` (3)`, …: JPEGs keep their own
-/// names first, then the converted photos are named, each in walk order.
-fn plan(source: &Path, output: &Path, photos: &[PathBuf]) -> Vec<Job> {
-    let mut taken: HashSet<PathBuf> = HashSet::new();
+/// `stem` + `ext` (with its dot, or empty), or `stem (2)`, `stem (3)`, … if `taken` has it
+/// already (case-insensitive); the name returned is added to `taken`.
+fn unique_name(stem: &str, ext: &str, taken: &mut HashSet<String>) -> String {
+    let mut name = format!("{stem}{ext}");
+    let mut n = 1;
+    while taken.contains(&name.to_lowercase()) {
+        n += 1;
+        name = format!("{stem} ({n}){ext}");
+    }
+    taken.insert(name.to_lowercase());
+    name
+}
+
+/// Output paths: `output/<rel>/`, JPEG names kept, other formats as `<stem>.jpg`. A name
+/// taken already (case-insensitive) gets ` (2)`, ` (3)`, …: JPEGs keep their own names
+/// first, then the converted photos are named, each in walk order.
+fn plan(output: &Path, photos: &[(PathBuf, PathBuf)]) -> Vec<Job> {
+    let mut taken: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     let mut jobs: Vec<Option<Job>> = vec![None; photos.len()];
     for jpegs_first in [true, false] {
-        for (i, photo) in photos.iter().enumerate() {
+        for (i, (photo, rel)) in photos.iter().enumerate() {
             let name = photo.file_name().unwrap_or_default().to_string_lossy();
             let ext = catalog::extension(&name).unwrap_or_default();
             let is_jpeg = matches!(ext.as_str(), "jpg" | "jpeg");
             if is_jpeg != jpegs_first {
                 continue;
             }
-            let rel = photo.strip_prefix(source).unwrap_or(photo);
-            let dir = output.join(rel.parent().unwrap_or(Path::new("")));
             let stem = Path::new(&*name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
             // A JPEG keeps its extension as written (`.JPG`, `.jpeg`).
             let ext = match is_jpeg {
                 true => name.rsplit('.').next().unwrap_or("jpg").to_string(),
                 false => "jpg".to_string(),
             };
-            let key = |n: &str| dir.join(n.to_lowercase());
-            let mut out_name = format!("{stem}.{ext}");
-            let mut n = 1;
-            while taken.contains(&key(&out_name)) {
-                n += 1;
-                out_name = format!("{stem} ({n}).{ext}");
-            }
-            taken.insert(key(&out_name));
-            jobs[i] = Some(Job { source: photo.clone(), output: dir.join(out_name), renamed: n > 1 });
+            let out_name = unique_name(&stem, &format!(".{ext}"), taken.entry(rel.clone()).or_default());
+            let renamed = out_name != format!("{stem}.{ext}");
+            let output = output.join(rel).join(out_name);
+            jobs[i] = Some(Job { source: photo.clone(), output, renamed, png: false });
         }
     }
     jobs.into_iter().flatten().collect()
@@ -312,10 +429,14 @@ fn write_one(job: &Job, opts: &Options, report: &mut FileReport) -> Result<()> {
     let photo = &job.source;
     // Edits changed by another program since our save are ignored, as everywhere: the
     // photo file then counts as the original.
-    let (original, stack) = match store::load(photo) {
-        Ok(Some(edits)) => (store::original(photo), edits.stack),
-        Ok(None) | Err(Error::StaleEdits { .. }) => (photo.clone(), EditStack::default()),
-        Err(e) => return Err(e),
+    let (original, stack) = match &opts.edits {
+        Edits::Own => match store::load(photo) {
+            Ok(Some(edits)) => (store::original(photo), edits.stack),
+            Ok(None) | Err(Error::StaleEdits { .. }) => (photo.clone(), EditStack::default()),
+            Err(e) => return Err(e),
+        },
+        Edits::None => (store::original(photo), EditStack::default()),
+        Edits::Stack(stack) => (store::original(photo), stack.clone()),
     };
     let star = rating::read(photo).unwrap_or(0);
     let src_meta = std::fs::metadata(&original).map_err(|e| Error::io(&original, e))?;
@@ -330,10 +451,14 @@ fn write_one(job: &Job, opts: &Options, report: &mut FileReport) -> Result<()> {
 
     let written = (|| {
         let sampling = decode::chroma_sampling(&original)?;
-        let out = encode(&original, &stack, opts.quality, sampling, opts.max_side)?;
+        let encoding = match job.png {
+            true => Encoding::Png,
+            false => Encoding::Archive { quality: opts.quality, sampling },
+        };
+        let out = encode(&original, &stack, &encoding, opts.max_side)?;
         (report.width, report.height, report.resized) = (out.width, out.height, out.resized);
-        report.sampling = export::sampling_name(sampling);
-        let unedited_jpeg = format == Format::Jpeg && stack.is_empty();
+        report.sampling = export::sampling_name(if job.png { (1, 1) } else { sampling });
+        let unedited_jpeg = !job.png && format == Format::Jpeg && stack.is_empty();
         let copy = unedited_jpeg
             && !out.resized
             && (out.bytes.len() as f64) > report.source_bytes as f64 * (1.0 - opts.min_saving);
@@ -346,16 +471,23 @@ fn write_one(job: &Job, opts: &Options, report: &mut FileReport) -> Result<()> {
             report.action = "encoded";
             report.reason = match (stack.is_empty(), format) {
                 (false, _) => "edited",
+                (true, _) if job.png => "converted",
                 (true, Format::Jpeg) if out.resized => "resized",
                 (true, Format::Jpeg) => "smaller",
                 (true, _) => "converted",
             };
         }
         // Before the rename: a photo whose star can't be written fails, with nothing left
-        // behind, since `--starred` chose it for the star.
-        rating::try_carry(&tmp, star)
+        // behind, since `--starred` chose it for the star. A PNG takes it in a sidecar,
+        // named after the PNG, so that is written after the rename.
+        match job.png {
+            true => Ok(()),
+            false => rating::try_carry(&tmp, star),
+        }
     })();
-    let written = written.and_then(|()| std::fs::rename(&tmp, &job.output).map_err(|e| Error::io(&tmp, e)));
+    let written = written
+        .and_then(|()| std::fs::rename(&tmp, &job.output).map_err(|e| Error::io(&tmp, e)))
+        .and_then(|()| if job.png { rating::try_carry(&job.output, star) } else { Ok(()) });
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
@@ -374,15 +506,8 @@ struct Encoded {
     resized: bool,
 }
 
-/// `original` rendered with `stack`, scaled to `max_side`, as an archive JPEG with its
-/// metadata.
-fn encode(
-    original: &Path,
-    stack: &EditStack,
-    quality: u8,
-    sampling: (u8, u8),
-    max_side: Option<u32>,
-) -> Result<Encoded> {
+/// `original` rendered with `stack`, scaled to `max_side`, encoded with its metadata.
+fn encode(original: &Path, stack: &EditStack, encoding: &Encoding, max_side: Option<u32>) -> Result<Encoded> {
     let src = decode::decode(original)?;
     let mut img = render::render(&src, stack, RenderOpts::default())?;
     let resized = match max_side.filter(|&m| m > 0 && img.width().max(img.height()) > m) {
@@ -394,8 +519,7 @@ fn encode(
     };
     let (width, height) = img.dimensions();
     let meta = export::saved_metadata(original, width, height)?;
-    let bytes = export::encode_to_vec(&img, &Encoding::Archive { quality, sampling }, &meta)
-        .map_err(|e| Error::encode(original, e))?;
+    let bytes = export::encode_to_vec(&img, encoding, &meta).map_err(|e| Error::encode(original, e))?;
     Ok(Encoded { bytes, width, height, resized })
 }
 

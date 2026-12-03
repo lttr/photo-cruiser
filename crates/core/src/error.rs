@@ -24,8 +24,8 @@ pub enum Error {
     /// The photo's folder can't be written (Save and the star need it).
     #[error("{path}: the folder is read-only, nothing can be written there")]
     ReadOnly { path: PathBuf },
-    /// Save would convert to a file name another photo already has.
-    #[error("{path}: already exists, the photo can't be saved under that name")]
+    /// Save would convert to a file name another photo already has, or an export file exists.
+    #[error("{path}: already exists; it is never overwritten")]
     NameTaken { path: PathBuf },
     #[error("{path}: animated images can't be edited")]
     Animated { path: PathBuf },
