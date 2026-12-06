@@ -1,5 +1,5 @@
-//! Layout: image area (the grid of thumbnails, or one image with the crop overlay
-//! stacked over it), the info (`I`) and edits (`Shift+E`) panels right of it, then a footer with the status line and the menu button. The menu
+//! Layout: the folder tree (`` Alt+` ``, [`crate::tree_panel`]), the image area (the grid
+//! of thumbnails, or one image with the crop overlay stacked over it), the info (`I`) and edits (`Shift+E`) panels right of it, then a footer with the status line and the menu button. The menu
 //! opens upwards from the button, over the image. Full screen shows only the image area.
 //! Widget ids used by tests: `photo` (the current photo, sharp), `preview` (its embedded
 //! preview, or still the previous photo while it decodes), `message` (error / empty),
@@ -118,6 +118,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
             original: s.original,
             grid,
             zoomed: !s.zoom.is_fit(),
+            tree_panel: s.tree_panel && !s.fullscreen,
+            tree: s.tree_panel && s.tree_focus && !s.fullscreen,
         },
         selection: s.crop.selection,
         image: s.picture().map(|p| p.source_size()),
@@ -144,11 +146,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
     // In the grid the overlay goes underneath: it only needs the keys, the cells the mouse.
     let layers = if grid { stack![overlay, content] } else { stack![content, overlay] };
-    let body = container(layers)
+    let body_area = container(layers)
         .id("body")
         .style(move |_| container::Style::default().background(bg).color(Color::WHITE));
     if s.fullscreen {
-        return body.into();
+        return body_area.into();
     }
 
     let mut footer = row![text(s.status()).size(13).width(Fill)].align_y(Center);
@@ -178,7 +180,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         )
         .id("menu-button"),
     );
-    let mut body = row![body];
+    let mut body = row![];
+    if s.tree_panel {
+        body = body.push(crate::tree_panel::view(s));
+    }
+    let mut body = body.push(body_area);
     if s.edits_panel {
         body = body.push(edits_panel(s));
     }

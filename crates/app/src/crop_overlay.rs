@@ -9,6 +9,7 @@ use crate::action::Action;
 use crate::adjust_panel;
 use crate::menu;
 use crate::message::Message;
+use crate::state::TREE_PAGE;
 use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{self, Key};
 use iced::mouse::{self, Button, Cursor, Interaction};
@@ -46,6 +47,9 @@ pub struct Modes {
     pub grid: bool,
     /// The photo is zoomed in (`Esc` shows it whole first).
     pub zoomed: bool,
+    /// The folder tree shows; it has the keyboard: arrows, `Enter` and `Esc` are its.
+    pub tree_panel: bool,
+    pub tree: bool,
 }
 
 /// What the overlay needs to know; rebuilt on every `view`.
@@ -163,6 +167,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+1", "Only the starred photos / all photos"),
     ("Ctrl+K", "Find an action by name"),
     ("Ctrl+O", "Open folder"),
+    (
+        "Alt+`  (Czech: Alt+;)",
+        "Folder tree: ↑ ↓ move, → ← expand / collapse, Enter open, Esc back to the photos",
+    ),
     ("C", "Crop on / off"),
     ("Q", "Straighten: level the horizon, corners cut off (opens at auto)"),
     ("E", "Exposure (opens at auto)"),
@@ -208,8 +216,56 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
 pub fn physical_message(physical: &Physical, mods: keyboard::Modifiers, m: Modes) -> Option<Option<Message>> {
     match physical {
         Physical::Code(Code::Digit1) => Some(if m.palette || m.input { None } else { one_key(mods, m) }),
+        // Left of `1`: `` ` `` on a US layout, `;` on a Czech one.
+        Physical::Code(Code::Backquote) if tree_key(mods) => {
+            Some((!m.palette && !m.input).then(|| tree_toggle(m).into()))
+        }
         _ => None,
     }
+}
+
+/// `Alt` and nothing else: with the key left of `1`, the folder tree.
+fn tree_key(mods: keyboard::Modifiers) -> bool {
+    mods.alt() && !mods.control() && !mods.shift() && !mods.logo()
+}
+
+/// `` Alt+` ``: show / hide the tree; shown, but the photos have the keyboard: give it the tree.
+fn tree_toggle(m: Modes) -> Action {
+    if m.tree_panel && !m.tree { Action::FocusTree } else { Action::ToggleTree }
+}
+
+/// The folder tree's keys, while it has the keyboard.
+fn tree_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Modes) -> Option<Action> {
+    if mods.control() || mods.alt() || mods.logo() {
+        return None;
+    }
+    // Vim keys by what was typed (g vs G).
+    if let Key::Character(c) = modified {
+        return match c.as_str() {
+            "j" => Some(Action::TreeMove { rows: 1 }),
+            "k" => Some(Action::TreeMove { rows: -1 }),
+            "l" => Some(Action::TreeExpand),
+            "h" => Some(Action::TreeCollapse),
+            "g" => Some(Action::TreeFirst),
+            "G" => Some(Action::TreeLast),
+            _ => None,
+        };
+    }
+    Some(match key {
+        Key::Named(Named::ArrowDown) => Action::TreeMove { rows: 1 },
+        Key::Named(Named::ArrowUp) => Action::TreeMove { rows: -1 },
+        Key::Named(Named::PageDown) => Action::TreeMove { rows: TREE_PAGE },
+        Key::Named(Named::PageUp) => Action::TreeMove { rows: -TREE_PAGE },
+        Key::Named(Named::ArrowRight) => Action::TreeExpand,
+        Key::Named(Named::ArrowLeft) => Action::TreeCollapse,
+        Key::Named(Named::Home) => Action::TreeFirst,
+        Key::Named(Named::End) => Action::TreeLast,
+        Key::Named(Named::Enter | Named::Space) => Action::TreeOpen { index: None },
+        // Panels first: `Esc` closes them.
+        Key::Named(Named::Escape) if !m.help && !m.about => Action::LeaveTree,
+        Key::Named(Named::Tab) => Action::LeaveTree,
+        _ => return None,
+    })
 }
 
 /// The `1` key: star (`1`), only the starred photos (`Ctrl+1`), actual pixels (`Shift+1`).
@@ -250,6 +306,18 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         if let Some(action) = action {
             return Some(action.into());
         }
+    }
+    if m.tree
+        && !m.menu
+        && let Some(action) = tree_message(key, modified, mods, m)
+    {
+        return Some(action.into());
+    }
+    // `` Alt+` `` / `Alt+;`, when where the key is isn't known (tests).
+    if let (true, Key::Character(c)) = (tree_key(mods), modified)
+        && (c == "`" || c == ";")
+    {
+        return Some(tree_toggle(m).into());
     }
     // A tool open: up / down move its slider instead of the photo, Alt in fine steps.
     // (Not Ctrl: Ctrl+K is the palette.)

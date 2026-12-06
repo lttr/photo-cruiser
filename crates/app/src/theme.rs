@@ -240,6 +240,11 @@ pub fn dim(_: &Theme) -> text::Style {
     text::Style { color: Some(mix(color(t.background.base), color(t.background.on), 0.55)) }
 }
 
+/// Text in the accent colour (the open folder in the folder tree).
+pub fn accent(_: &Theme) -> text::Style {
+    text::Style { color: Some(color(get().accent.base)) }
+}
+
 fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::from_rgb(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t)
 }

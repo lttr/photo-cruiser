@@ -145,6 +145,35 @@ pub enum Action {
     /// Show/hide the info panel on the right: a lightness histogram of what shows and the
     /// photo's main EXIF fields (`I`, menu). Closed at every start.
     ToggleInfoPanel,
+    /// Show the folder tree on the left, with the keyboard, or hide it (`` Alt+` ``: the key
+    /// left of `1`, `Alt+;` on a Czech layout; menu). It shows the open folder. Hidden at
+    /// every start.
+    ToggleTree,
+    /// Give the shown folder tree the keyboard (`` Alt+` `` while the photos have it).
+    FocusTree,
+    /// The tree's cursor `rows` down (negative: up) (`↓`/`↑`, `j`/`k`, `PgDn`/`PgUp`).
+    TreeMove {
+        rows: i32,
+    },
+    /// The tree's cursor onto the first / last row (`Home`/`End`, `g`/`G`).
+    TreeFirst,
+    TreeLast,
+    /// Expand the cursor's folder; expanded already: onto its first subfolder (`→`, `l`).
+    TreeExpand,
+    /// Collapse the cursor's folder; collapsed already: onto its parent (`←`, `h`).
+    TreeCollapse,
+    /// Expand / collapse the folder of row `index` (a click on its arrow).
+    TreeToggle {
+        index: usize,
+    },
+    /// Open the folder of row `index`, or of the cursor (`Enter`, `Space`, a click on the
+    /// row). The tree keeps the keyboard.
+    TreeOpen {
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    /// The keyboard back to the photos; the tree stays (`Esc`, `Tab`).
+    LeaveTree,
     /// Copy the value of the info panel's field `index` to the clipboard (a click on it).
     CopyInfo {
         index: usize,
@@ -261,7 +290,10 @@ mod tests {
                 {"action":"toggle_edits_panel"},{"action":"remove_edit","index":1},{"action":"toggle_info_panel"},{"action":"copy_info","index":3},
                 {"action":"zoom_in"},{"action":"zoom_out"},{"action":"zoom_fit"},{"action":"zoom_actual"},
                 {"action":"set_zoom","scale":2,"x":0.25,"y":0.75},{"action":"set_zoom","scale":3},
-                {"action":"toggle_star"},{"action":"toggle_starred_only"},{"action":"toggle_reject"}]"#,
+                {"action":"toggle_star"},{"action":"toggle_starred_only"},{"action":"toggle_reject"},
+                {"action":"toggle_tree"},{"action":"tree_move","rows":-1},{"action":"tree_first"},{"action":"tree_last"},
+                {"action":"tree_expand"},{"action":"tree_collapse"},{"action":"tree_toggle","index":2},
+                {"action":"tree_open"},{"action":"tree_open","index":1},{"action":"leave_tree"},{"action":"focus_tree"}]"#,
         )
         .unwrap();
         assert_eq!(steps[1], Action::Goto { index: 2 });
@@ -299,7 +331,14 @@ mod tests {
         assert_eq!(steps[69], Action::SetZoom { scale: 3.0, x: 0.5, y: 0.5 });
         assert_eq!((&steps[70], &steps[71]), (&Action::ToggleStar, &Action::ToggleStarredOnly));
         assert_eq!(steps[72], Action::ToggleReject);
-        assert_eq!(steps.len(), 73);
+        assert_eq!(steps[74], Action::TreeMove { rows: -1 });
+        assert_eq!(steps[79], Action::TreeToggle { index: 2 });
+        assert_eq!(
+            (&steps[80], &steps[81]),
+            (&Action::TreeOpen { index: None }, &Action::TreeOpen { index: Some(1) })
+        );
+        assert_eq!(steps[83], Action::FocusTree);
+        assert_eq!(steps.len(), 84);
         let json = serde_json::to_string(&Action::SetCrop(Rect::new(1.0, 2.0, 3.0, 4.0))).unwrap();
         assert_eq!(json, r#"{"action":"set_crop","x":1.0,"y":2.0,"w":3.0,"h":4.0}"#);
         assert!(parse_script(r#"[{"action":"jump"}]"#).is_err());

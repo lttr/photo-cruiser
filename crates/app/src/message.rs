@@ -43,6 +43,10 @@ pub enum Message {
     Body(iced::Size),
     /// The grid was scrolled to this vertical offset.
     GridScrolled(f32),
+    /// A folder tree listing was read.
+    TreeListed(photo_cruiser_core::tree::Target, Result<Vec<photo_cruiser_core::tree::Dir>, String>),
+    /// The folder tree was scrolled to this vertical offset.
+    TreeScrolled(f32),
     /// Mouse press/move/release over the image: source pixel (unclamped), grab tolerance
     /// in source pixels.
     Crop(MouseKind, Point, f32),

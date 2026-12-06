@@ -96,6 +96,10 @@ fn settle(s: &mut State) {
             let r = rating_job(&job.paths);
             s.finish_ratings(&job, &r);
         }
+        while let Some(target) = s.tree.next_job() {
+            let r = crate::state::tree_job(&target);
+            s.finish_tree(target, r);
+        }
         while let Some(path) = s.next_info_job() {
             let r = photo_cruiser_core::info::fields(&path).map_err(|e| e.to_string());
             s.finish_info(path, r);
@@ -2686,4 +2690,144 @@ fn update_draws_the_copy_for_the_size_on_screen() {
     assert_eq!(s.underlay().map(|h| h.id()), fit);
     assert!(s.uploaded(s.main_handle().unwrap().id()));
     assert!(s.underlay().is_none());
+}
+
+#[test]
+fn update_folder_tree_moves_and_opens_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for sub in ["a", "b", "b/inner"] {
+        std::fs::create_dir(root.join(sub)).unwrap();
+    }
+    std::fs::copy(fixtures().join("img1.png"), root.join("a/img1.png")).unwrap();
+    std::fs::copy(fixtures().join("img2.jpg"), root.join("b/img2.jpg")).unwrap();
+    let mut s = opened(&root.join("a"));
+    assert_eq!(s.apply(&Action::TreeFirst), Effect::None);
+    assert_eq!(s.errors.len(), 1, "hidden: rejected");
+    s.apply(&Action::ToggleTree);
+    settle(&mut s);
+    assert!(s.tree_panel && s.tree_focus);
+    assert_eq!(s.tree.cursor(), Some(root.join("a").as_path()), "on the open folder");
+    let rows = s.tree.rows();
+    let at = s.tree.cursor_row(&rows).unwrap();
+    assert_eq!(rows[at - 1].path, root, "its parent expanded above it");
+    assert_eq!(rows[at + 1].path, root.join("b"));
+    // Down, Enter: that folder opens, the tree keeps the keyboard.
+    s.apply(&Action::TreeMove { rows: 1 });
+    s.apply(&Action::TreeOpen { index: None });
+    settle(&mut s);
+    assert_eq!(s.folder.as_ref().unwrap().path, root.join("b"));
+    assert_eq!((s.len(), s.view, s.tree_focus), (1, View::Grid, true));
+    // Into it, then back out to its parent.
+    s.apply(&Action::TreeExpand);
+    settle(&mut s);
+    s.apply(&Action::TreeExpand);
+    assert_eq!(s.tree.cursor(), Some(root.join("b/inner").as_path()));
+    s.apply(&Action::TreeCollapse);
+    s.apply(&Action::TreeCollapse);
+    assert_eq!(s.tree.cursor(), Some(root.join("b").as_path()));
+    s.apply(&Action::TreeCollapse);
+    assert_eq!(s.tree.cursor(), Some(root.as_path()));
+    // A click on a row opens it.
+    let a = s.tree.rows().iter().position(|r| r.path == root.join("a")).unwrap();
+    s.apply(&Action::TreeOpen { index: Some(a) });
+    settle(&mut s);
+    assert_eq!(s.folder.as_ref().unwrap().path, root.join("a"));
+    // Esc gives the keyboard back; Alt+` takes it again, then hides the tree.
+    s.apply(&Action::LeaveTree);
+    assert!(s.tree_panel && !s.tree_focus);
+    s.apply(&Action::FocusTree);
+    assert!(s.tree_focus);
+    s.apply(&Action::ShowPhoto { index: None });
+    assert!(!s.tree_focus, "a photo opened: the keyboard is the photos'");
+    s.apply(&Action::ToggleTree);
+    assert!(!s.tree_panel && !s.tree_focus);
+    // Shown again: still on the open folder.
+    s.apply(&Action::ToggleTree);
+    settle(&mut s);
+    assert_eq!(s.tree.cursor(), Some(root.join("a").as_path()));
+    let dump = s.dump(None, None);
+    assert!(dump.tree && dump.tree_focus);
+    assert!(dump.tree_rows.iter().any(|r| r.trim() == "b"), "{:?}", dump.tree_rows);
+}
+
+#[test]
+fn folder_tree_keys() {
+    use crate::crop_overlay::{key_message, physical_message};
+    use iced::keyboard::Modifiers;
+    use iced::keyboard::key::{Code, Physical};
+    let act = |m: Option<Message>| match m {
+        Some(Message::Action(a)) => Some(a),
+        _ => None,
+    };
+    // By position: left of `1` (`;` on a Czech layout), with Alt only.
+    let key = Physical::Code(Code::Backquote);
+    let photo = Modes::default();
+    let shown = Modes { tree_panel: true, ..photo };
+    let focused = Modes { tree: true, ..shown };
+    let at = |mods, m| physical_message(&key, mods, m).map(act);
+    assert_eq!(at(Modifiers::ALT, photo), Some(Some(Action::ToggleTree)));
+    assert_eq!(at(Modifiers::ALT, shown), Some(Some(Action::FocusTree)));
+    assert_eq!(at(Modifiers::ALT, focused), Some(Some(Action::ToggleTree)));
+    assert_eq!(at(Modifiers::ALT, Modes { palette: true, ..photo }), Some(None));
+    assert_eq!(at(Modifiers::empty(), photo), None);
+    assert_eq!(at(Modifiers::ALT | Modifiers::CTRL, photo), None);
+    // Without a known position: by what was typed.
+    let typed =
+        |c: &str, mods, m| act(key_message(&Key::Character(c.into()), &Key::Character(c.into()), mods, m));
+    assert_eq!(typed(";", Modifiers::ALT, photo), Some(Action::ToggleTree));
+    assert_eq!(typed("`", Modifiers::ALT, photo), Some(Action::ToggleTree));
+    // The tree's keys while it has the keyboard; the photos' otherwise.
+    let named = |n, m| act(key_message(&Key::Named(n), &Key::Named(n), Modifiers::empty(), m));
+    assert_eq!(named(Named::ArrowDown, focused), Some(Action::TreeMove { rows: 1 }));
+    assert_eq!(named(Named::PageUp, focused), Some(Action::TreeMove { rows: -crate::state::TREE_PAGE }));
+    assert_eq!(named(Named::ArrowRight, focused), Some(Action::TreeExpand));
+    assert_eq!(named(Named::ArrowLeft, focused), Some(Action::TreeCollapse));
+    assert_eq!(named(Named::Enter, focused), Some(Action::TreeOpen { index: None }));
+    assert_eq!(named(Named::Escape, focused), Some(Action::LeaveTree));
+    assert_eq!(named(Named::Escape, Modes { help: true, ..focused }), Some(Action::ToggleHelp));
+    assert_eq!(named(Named::ArrowRight, shown), Some(Action::Next));
+    assert_eq!(typed("G", Modifiers::SHIFT, focused), Some(Action::TreeLast));
+    assert_eq!(typed("k", Modifiers::empty(), focused), Some(Action::TreeMove { rows: -1 }));
+    assert_eq!(typed("1", Modifiers::empty(), focused), Some(Action::ToggleStar), "other keys still work");
+}
+
+/// The real window: `` Alt+` `` shows the tree on the open folder; a click on another
+/// folder opens it.
+#[test]
+fn folder_tree_in_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for (sub, photos) in [("a", &["img1.png"][..]), ("b", &["img1.png", "img2.jpg"])] {
+        std::fs::create_dir(root.join(sub)).unwrap();
+        for p in photos {
+            std::fs::copy(fixtures().join(p), root.join(sub).join(p)).unwrap();
+        }
+    }
+    let cfg = Config {
+        folder: Some(root.join("a")),
+        max_side: TEST_MAX_SIDE,
+        transition: Duration::ZERO,
+        script: None,
+        settings: None,
+    };
+    let mut h = Harness::new(app::application(cfg));
+    assert!(h.bounds("tree-panel").is_none(), "hidden at start");
+    h.emu.update(&h.prog, Action::ToggleTree.into());
+    let shows = |h: &mut Harness<_>, name: &str| {
+        let pick =
+            |c: Candidate<'_>| matches!(c, Candidate::Text { content, .. } if content == name).then_some(());
+        h.sim().find(pick).is_ok()
+    };
+    h.until("the tree on the open folder", |h| h.bounds("tree-cursor").is_some() && shows(h, "b"));
+    let (tree, body) = (h.bounds("tree-panel").unwrap(), h.bounds("body").unwrap());
+    assert!(tree.x + tree.width <= body.x, "left of the photos");
+    let b = h.text_center("b");
+    h.run(Interaction::Mouse(Mouse::Click { button: Button::Left, target: Some(Target::Point(b)) }));
+    h.until("folder b open", |h| h.status().contains("1 / 2"));
+    // The tree has the keyboard: ↑ moves its cursor, the folder stays.
+    h.keys(Key::Named(Named::ArrowUp), 1);
+    h.keys(Key::Named(Named::Escape), 1);
+    h.keys(Key::Named(Named::ArrowRight), 1);
+    assert!(h.status().contains("2 / 2"), "Esc: the keys are the photos' again; {}", h.status());
 }

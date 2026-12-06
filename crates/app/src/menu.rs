@@ -19,6 +19,7 @@ pub enum Item {
     Revert,
     Fullscreen,
     Names,
+    Tree,
     InfoPanel,
     EditsPanel,
     Layout,
@@ -27,7 +28,7 @@ pub enum Item {
 }
 
 /// Top to bottom.
-pub const ITEMS: [Item; 16] = [
+pub const ITEMS: [Item; 17] = [
     Item::OpenFolder,
     Item::Switch,
     Item::Crop,
@@ -39,6 +40,7 @@ pub const ITEMS: [Item; 16] = [
     Item::StarredOnly,
     Item::Fullscreen,
     Item::Names,
+    Item::Tree,
     Item::InfoPanel,
     Item::EditsPanel,
     Item::Layout,
@@ -66,6 +68,8 @@ impl Item {
             Item::Fullscreen => "Full screen",
             Item::Names if s.names => "Hide file names",
             Item::Names => "Show file names",
+            Item::Tree if s.tree_panel => "Hide folders",
+            Item::Tree => "Show folders",
             Item::InfoPanel if s.info_panel => "Hide info",
             Item::InfoPanel => "Show info",
             Item::EditsPanel if s.edits_panel => "Hide edits",
@@ -89,6 +93,7 @@ impl Item {
             Item::ResetEdits | Item::Revert => "",
             Item::Fullscreen => "F",
             Item::Names => "N",
+            Item::Tree => "Alt+`",
             Item::InfoPanel => "I",
             Item::EditsPanel => "Shift+E",
             Item::Layout => "Z",
@@ -111,6 +116,7 @@ impl Item {
             Item::Revert => Action::Revert.into(),
             Item::Fullscreen => Action::ToggleFullscreen.into(),
             Item::Names => Action::ToggleNames.into(),
+            Item::Tree => Action::ToggleTree.into(),
             Item::InfoPanel => Action::ToggleInfoPanel.into(),
             Item::EditsPanel => Action::ToggleEditsPanel.into(),
             Item::Layout => Action::NextLayout.into(),

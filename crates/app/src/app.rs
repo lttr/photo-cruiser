@@ -7,7 +7,7 @@ use crate::script::{self, Runner, ScriptConfig};
 use crate::settings::Settings;
 use crate::state::{
     DEFAULT_MAX_SIDE, DEFAULT_TRANSITION, Effect, Loaded, State, decode_job, io_job, original_job,
-    rating_job, size_job, thumb_job,
+    rating_job, size_job, thumb_job, tree_job,
 };
 use crate::{menu, palette, theme, view};
 use iced::widget::operation::AbsoluteOffset;
@@ -211,6 +211,14 @@ impl App {
                 self.state.grid_offset = y;
                 Task::none()
             }
+            Message::TreeListed(target, dirs) => {
+                self.state.finish_tree(target, dirs);
+                Task::none()
+            }
+            Message::TreeScrolled(y) => {
+                self.state.tree_offset = y;
+                Task::none()
+            }
             Message::Frame => {
                 self.state.tick();
                 Task::none()
@@ -261,7 +269,11 @@ impl App {
             Some(y) => iced::widget::operation::scroll_to("grid", AbsoluteOffset { x: None, y: Some(y) }),
             None => Task::none(),
         };
-        Task::batch([task, scroll, self.load_next(), self.run_io(), self.upload()])
+        let tree_scroll = match self.state.tree_scroll.take() {
+            Some(y) => iced::widget::operation::scroll_to("tree", AbsoluteOffset { x: None, y: Some(y) }),
+            None => Task::none(),
+        };
+        Task::batch([task, scroll, tree_scroll, self.load_next(), self.run_io(), self.upload()])
     }
 
     /// Ask the renderer to put a new main image on the GPU and to say when it is there
@@ -379,6 +391,15 @@ impl App {
             let n = paths.len();
             Task::perform(on_thread(move || size_job(&paths)), move |r| {
                 Message::Sizes(job.clone(), r.unwrap_or_else(|| vec![None; n]))
+            })
+        }));
+        tasks.extend(std::iter::from_fn(|| self.state.tree.next_job()).map(|target| {
+            let t = target.clone();
+            Task::perform(on_thread(move || tree_job(&t)), move |r| {
+                Message::TreeListed(
+                    target.clone(),
+                    r.unwrap_or_else(|| Err("listing thread panicked".into())),
+                )
             })
         }));
         Task::batch(tasks)

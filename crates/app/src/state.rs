@@ -36,6 +36,7 @@ use photo_cruiser_core::loader::{Job, Kind, Loader, SizeJob, Sizes, ThumbJob, Th
 use photo_cruiser_core::rating;
 use photo_cruiser_core::source::{self, Priority};
 use photo_cruiser_core::store::{self, PhotoEdits, SaveReport};
+use photo_cruiser_core::tree::{self, Dir, Target, Tree};
 use photo_cruiser_core::zoom::{self, Zoom};
 use photo_cruiser_core::{EditStack, Entry, Error, Folder, History, Op, Point, Rect, Size};
 use serde::Serialize;
@@ -276,6 +277,14 @@ pub fn rating_job(paths: &[PathBuf]) -> Vec<i8> {
 }
 
 /// Decode a grid thumbnail of `path` (blocking).
+/// Read a folder tree listing (off the UI thread: a share may be slow).
+pub fn tree_job(target: &Target) -> Result<Vec<Dir>, String> {
+    match target {
+        Target::Roots => Ok(tree::roots()),
+        Target::Dir(path) => tree::subdirs(path).map_err(|e| e.to_string().trim_end().to_string()),
+    }
+}
+
 pub fn thumb_job(path: &Path, side: u32) -> Loaded {
     let d = photo_cruiser_core::thumbnail(path, side).map_err(failed)?;
     Ok(Picture::unedited(d))
@@ -293,6 +302,12 @@ fn size_job_now(paths: &[PathBuf]) -> Vec<Option<(u32, u32)>> {
 
 /// The image area's size before the overlay has reported it (the default window minus
 /// the footer).
+/// Height of a row of the folder tree, and the space above its first row.
+pub const TREE_ROW: f32 = 26.0;
+pub const TREE_PAD: f32 = 8.0;
+/// Rows `PgUp` / `PgDn` move the tree's cursor.
+pub const TREE_PAGE: i32 = 10;
+
 const DEFAULT_BODY: iced::Size = iced::Size::new(1100.0, 815.0);
 
 /// The image in the image area. It may lag behind the current index (the previous photo
@@ -481,6 +496,16 @@ pub struct State {
     pub edits_panel: bool,
     /// The info panel shows on the right (`I`). Closed at every start.
     pub info_panel: bool,
+    /// The folder tree on the left ([`Action::ToggleTree`]): its folders, cursor.
+    pub tree: Tree,
+    /// The folder tree shows. Hidden at every start.
+    pub tree_panel: bool,
+    /// The folder tree has the keyboard.
+    pub tree_focus: bool,
+    /// Vertical scroll position of the tree.
+    pub tree_offset: f32,
+    /// A scroll position the runtime should move the tree to (taken by the app).
+    pub tree_scroll: Option<f32>,
     /// The info panel's fields of the photos shown with it, by path ([`State::next_info_job`]).
     pub info: HashMap<PathBuf, Result<Vec<Field>, String>>,
     /// The photo whose fields are being read.
@@ -566,6 +591,11 @@ impl State {
             layout: grid::Layout::default(),
             edits_panel: false,
             info_panel: false,
+            tree: Tree::default(),
+            tree_panel: false,
+            tree_focus: false,
+            tree_offset: 0.0,
+            tree_scroll: None,
             info: HashMap::new(),
             info_running: None,
             histogram: None,
@@ -638,6 +668,7 @@ impl State {
             && thumbs
             && sizes
             && self.io_idle()
+            && self.tree.is_idle()
     }
 
     /// No sidecar write or save queued or running.
@@ -768,6 +799,18 @@ impl State {
         }
         let before = self.zoom_key();
         let effect = self.act(action);
+        if matches!(
+            action,
+            Action::TreeMove { .. }
+                | Action::TreeFirst
+                | Action::TreeLast
+                | Action::TreeExpand
+                | Action::TreeCollapse
+                | Action::TreeToggle { .. }
+                | Action::TreeOpen { .. }
+        ) {
+            self.reveal_tree_cursor(false);
+        }
         // Another photo, crop mode or a new shape: the whole photo again.
         if self.zoom_key() != before {
             self.zoom = Zoom::FIT;
@@ -810,6 +853,41 @@ impl State {
         let bounds = Rect::new(0.0, 0.0, body.width, body.height);
         let r = self.zoom.rect(bounds, Size::new(*width as f32, *height as f32));
         Some(pick(&s.handle, &s.smaller, r.w * self.scale))
+    }
+
+    /// A folder tree listing was read; the cursor's row is kept in view as it moves
+    /// (onto the open folder as the folders above it are read).
+    pub fn finish_tree(&mut self, target: Target, result: Result<Vec<Dir>, String>) {
+        let row = |t: &Tree| t.cursor_row(&t.rows());
+        let before = row(&self.tree);
+        self.tree.finish(target, result);
+        if row(&self.tree) != before {
+            self.reveal_tree_cursor(true);
+        }
+    }
+
+    /// Scroll the folder tree so the cursor's row shows: in the middle if `center` (a
+    /// jump), else as little as needed (a step).
+    fn reveal_tree_cursor(&mut self, center: bool) {
+        let rows = self.tree.rows();
+        let Some(i) = self.tree.cursor_row(&rows) else { return };
+        let top = TREE_PAD + i as f32 * TREE_ROW;
+        let height = self.body_size().height;
+        let shows =
+            top - TREE_PAD >= self.tree_offset && top + TREE_ROW + TREE_PAD <= self.tree_offset + height;
+        let y = if shows {
+            return;
+        } else if center {
+            top + TREE_ROW / 2.0 - height / 2.0
+        } else if top - TREE_PAD < self.tree_offset {
+            top - TREE_PAD
+        } else if top + TREE_ROW + TREE_PAD > self.tree_offset + height {
+            top + TREE_ROW + TREE_PAD - height
+        } else {
+            return;
+        };
+        self.tree_offset = y.max(0.0);
+        self.tree_scroll = Some(self.tree_offset);
     }
 
     /// The image area has a new size (the copy drawn may change).
@@ -870,6 +948,12 @@ impl State {
             Action::Open { path } => {
                 self.leave();
                 self.open(path);
+                if self.tree_panel
+                    && let Some(f) = self.folder.as_ref().map(|f| f.path.clone())
+                {
+                    self.tree.reveal(&f);
+                    self.reveal_tree_cursor(true);
+                }
             }
             Action::Next => {
                 if self.index + 1 < self.len() {
@@ -893,6 +977,7 @@ impl State {
                 }
                 _ => {
                     self.view = View::Photo;
+                    self.tree_focus = false;
                     if let Some(i) = index {
                         self.select(*i);
                     }
@@ -1040,6 +1125,47 @@ impl State {
             }
             Action::ToggleEditsPanel => self.edits_panel = !self.edits_panel,
             Action::ToggleInfoPanel => self.info_panel = !self.info_panel,
+            Action::ToggleTree if self.tree_panel => (self.tree_panel, self.tree_focus) = (false, false),
+            Action::FocusTree => self.tree_focus = self.tree_panel,
+            Action::ToggleTree => {
+                (self.tree_panel, self.tree_focus) = (true, true);
+                self.tree.refresh();
+                if let Some(f) = self.folder.as_ref().map(|f| f.path.clone()) {
+                    self.tree.reveal(&f);
+                }
+                // The scrollable is new (at the top).
+                self.tree_offset = 0.0;
+                self.reveal_tree_cursor(true);
+            }
+            Action::TreeMove { .. }
+            | Action::TreeFirst
+            | Action::TreeLast
+            | Action::TreeExpand
+            | Action::TreeCollapse
+            | Action::TreeToggle { .. }
+            | Action::TreeOpen { .. }
+                if !self.tree_panel =>
+            {
+                return self.error_effect("the folder tree is hidden (toggle_tree shows it)");
+            }
+            Action::TreeMove { rows } => self.tree.move_by(*rows as isize),
+            Action::TreeFirst => self.tree.first(),
+            Action::TreeLast => self.tree.last(),
+            Action::TreeExpand => self.tree.expand(),
+            Action::TreeCollapse => self.tree.collapse(),
+            Action::TreeToggle { index } => self.tree.toggle(*index),
+            Action::TreeOpen { index } => {
+                self.tree_focus = true;
+                if let Some(i) = index {
+                    self.tree.select(*i);
+                }
+                let open = self.folder.as_ref().map(|f| f.path.as_path());
+                if let Some(path) = self.tree.cursor().filter(|p| Some(*p) != open).map(Path::to_path_buf) {
+                    self.leave();
+                    self.open(&path);
+                }
+            }
+            Action::LeaveTree => self.tree_focus = false,
             Action::CopyInfo { index } => {
                 let field = match self.current_info() {
                     Some(Ok(fields)) if self.info_panel => fields.get(*index).cloned(),
@@ -2131,6 +2257,15 @@ impl State {
             layout: self.layout,
             edits_panel: self.edits_panel,
             info_panel: self.info_panel,
+            tree: self.tree_panel,
+            tree_focus: self.tree_focus,
+            tree_cursor: self.tree.cursor().map(|p| p.display().to_string()),
+            tree_rows: match self.tree_panel {
+                true => {
+                    self.tree.rows().iter().map(|r| format!("{}{}", "  ".repeat(r.depth), r.name)).collect()
+                }
+                false => Vec::new(),
+            },
             info: match self.current_info() {
                 Some(Ok(fields)) if self.info_panel => {
                     fields.iter().map(|f| format!("{}: {}", f.label, f.value)).collect()
@@ -2211,6 +2346,13 @@ pub struct Dump {
     pub edits_panel: bool,
     /// The info panel shows.
     pub info_panel: bool,
+    /// The folder tree shows / has the keyboard.
+    pub tree: bool,
+    pub tree_focus: bool,
+    /// The folder under the tree's cursor.
+    pub tree_cursor: Option<String>,
+    /// The tree's rows as they show: names, indented two spaces a level.
+    pub tree_rows: Vec<String>,
     /// Its fields of the current photo (`"Label: value"`), once read.
     pub info: Vec<String>,
     /// Integer source pixels.

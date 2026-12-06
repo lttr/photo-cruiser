@@ -30,6 +30,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tree_panel;
 mod view;
 mod zoom_image;
 
