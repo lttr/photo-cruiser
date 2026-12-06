@@ -2693,6 +2693,25 @@ fn update_draws_the_copy_for_the_size_on_screen() {
 }
 
 #[test]
+fn update_photo_from_grid_starts_from_background() {
+    let mut s = opened(&fixtures());
+    s.transition = Duration::from_millis(100);
+    s.apply(&Action::ShowGrid);
+    // Not decoded yet: the background, not the photo shown before.
+    s.apply(&Action::ShowPhoto { index: Some(6) });
+    assert_eq!(s.display(), Display::None);
+    assert!(s.fade.is_none());
+    settle(&mut s);
+    assert_eq!((s.display(), s.shown.as_ref().unwrap().index), (Display::Sharp, 6));
+    // Already decoded: shown at once, faded in from the background.
+    s.apply(&Action::ShowGrid);
+    std::thread::sleep(Duration::from_millis(250));
+    s.apply(&Action::ShowPhoto { index: None });
+    assert_eq!(s.display(), Display::Sharp);
+    assert!(s.fade_progress().is_some_and(|(from, _)| from.is_none()));
+}
+
+#[test]
 fn update_folder_tree_moves_and_opens_folders() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

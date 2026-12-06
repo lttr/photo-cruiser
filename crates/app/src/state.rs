@@ -322,10 +322,10 @@ pub struct Shown {
     pub sharp: bool,
 }
 
-/// A cross-fade from `from` (as it was drawn) to [`State::shown`].
+/// A cross-fade from `from` (as it was drawn; `None`: the background) to [`State::shown`].
 #[derive(Clone, Debug)]
 pub struct Fade {
-    pub from: Handle,
+    pub from: Option<Handle>,
     pub start: Instant,
 }
 
@@ -710,11 +710,12 @@ impl State {
         }
     }
 
-    /// The running fade: the image fading out and the progress (0..1, eased).
-    pub fn fade_progress(&self) -> Option<(&Handle, f32)> {
+    /// The running fade: the image fading out (`None`: the background) and the progress
+    /// (0..1, eased).
+    pub fn fade_progress(&self) -> Option<(Option<&Handle>, f32)> {
         let f = self.fade.as_ref()?;
         let t = f.start.elapsed().as_secs_f32() / self.transition.as_secs_f32();
-        (t < 1.0).then_some((&f.from, t * t * (3.0 - 2.0 * t)))
+        (t < 1.0).then_some((f.from.as_ref(), t * t * (3.0 - 2.0 * t)))
     }
 
     /// Show the best image available for the current index (sharp, else preview; else
@@ -750,8 +751,10 @@ impl State {
         // Under a tool's preview (open, or waiting for this reload) the image is the same
         // state: fading from the photo as it was before would flash that state.
         let covered = self.preview.as_ref().is_some_and(|p| p.index == self.index);
-        let from = self.shown_handle().cloned().filter(|_| !rapid && !covered && !self.transition.is_zero());
-        self.fade = from.map(|from| Fade { from, start: Instant::now() });
+        // Nothing shown yet (a folder just opened, a photo opened from the grid): fade in
+        // from the background.
+        let fades = !rapid && !covered && !self.transition.is_zero();
+        self.fade = fades.then(|| Fade { from: self.shown_handle().cloned(), start: Instant::now() });
         self.shown = Some(Shown { index: self.index, handle, smaller, sharp });
     }
 
@@ -798,6 +801,7 @@ impl State {
             self.original = false;
         }
         let before = self.zoom_key();
+        let from_grid = self.view == View::Grid;
         let effect = self.act(action);
         if matches!(
             action,
@@ -810,6 +814,12 @@ impl State {
                 | Action::TreeOpen { .. }
         ) {
             self.reveal_tree_cursor(false);
+        }
+        // Into the photo view from the grid: start from the background, not from the photo
+        // shown last time (that would flash up until the new one is decoded).
+        if from_grid && self.view == View::Photo {
+            (self.shown, self.fade) = (None, None);
+            self.refresh();
         }
         // Another photo, crop mode or a new shape: the whole photo again.
         if self.zoom_key() != before {

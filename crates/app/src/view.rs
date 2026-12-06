@@ -82,7 +82,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 layers = match (&s.preview, s.fade_progress()) {
                     // The open tool's live preview.
                     (Some(p), _) if p.index == s.index => layers.push(img(&p.handle, 1.0)),
-                    (_, Some((from, t))) => layers.push(img(from, 1.0 - t)).push(img(drawn, t)),
+                    (_, Some((Some(from), t))) => layers.push(img(from, 1.0 - t)).push(img(drawn, t)),
+                    (_, Some((None, t))) => layers.push(img(drawn, t)),
                     _ => layers.push(img(drawn, 1.0)),
                 };
                 // Held: the original over it all (the edited image stays drawn, so it is
