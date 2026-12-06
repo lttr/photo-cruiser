@@ -179,12 +179,12 @@ Undo: `pcr revert FILE --json` restores the original and drops all edits. To und
 stack without that op. To find every edited photo in a folder, run `pcr edits` on each `list` entry and
 look at `saved` (`null` means never saved) and `dirty`.
 
-Export with `pcr export INPUT... -o OUT --json`: photos and folders, never touching the photos
+Export with `pcr export INPUT... -o OUT --no-star --json`: photos and folders, never touching the photos
 themselves. Two common calls:
 
-- Archive a folder: `pcr export DIR -o OUT --starred --json`. "Export the starred photos of X into
+- Archive a folder: `pcr export DIR -o OUT --starred --no-star --json`. "Export the starred photos of X into
   Y, keeping the folder structure" is exactly this command; one call does all of it.
-- One photo for a web page: `pcr export IMG.HEIC -o hero.jpg --max-side 1920 --quality 80 --json`.
+- One photo for a web page: `pcr export IMG.HEIC -o hero.jpg --max-side 1920 --quality 80 --no-star --json`.
 
 Rules, the same for every input:
 
@@ -213,7 +213,9 @@ Rules, the same for every input:
   An unedited JPEG is copied byte for byte unless it is over the size limit or re-encoding makes it
   at least 20 % smaller (camera JPEGs usually shrink by 40-60 %). A PNG output is always encoded.
 - EXIF (made upright), colour profile, star and file time carry over. A photo whose star can't be
-  written into its JPEG fails.
+  written into its JPEG fails. Always pass `--no-star` (exported photos get rating 0, the photos
+  keep theirs), unless the user asks to keep the stars. To clear stars in an earlier export,
+  `pcr star --off` its files.
 - Files in the input folders that aren't photos pcr can read (videos, TIFF, RAW, documents) aren't
   exported. They're listed in `unreadable`, with a warning on stderr that counts them by extension.
   Exit stays 0. Always tell the user about them (e.g. "120 .mov and 3 .tif weren't exported"), so

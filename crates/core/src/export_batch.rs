@@ -15,7 +15,8 @@
 //! - Everything else (HEIC, PNG, WebP, …) is encoded.
 //! - Photos bigger than [`Options::max_side`] are scaled down (Lanczos).
 //! - Chroma sampling follows the original (4:2:2 stays 4:2:2, PNG gets 4:4:4).
-//! - ICC and EXIF (patched like Save does), the star and the file time carry over.
+//! - ICC and EXIF (patched like Save does), the star and the file time carry over;
+//!   [`Options::no_star`] clears the rating in the exported photos instead.
 //! - Rejected photos ([`rating::is_rejected`]) in the input folders are left out; a
 //!   rejected photo given directly is exported.
 //!
@@ -43,6 +44,8 @@ use std::time::{Instant, SystemTime};
 pub struct Options {
     /// Only photos with a star, also the ones given directly.
     pub starred: bool,
+    /// Leave the star out: the exported photos get rating 0 (the photos keep theirs).
+    pub no_star: bool,
     /// JPEG quality of the archive encoding.
     pub quality: u8,
     /// An unedited JPEG is re-encoded only if that saves at least this share of its size
@@ -58,6 +61,7 @@ impl Default for Options {
     fn default() -> Self {
         Options {
             starred: false,
+            no_star: false,
             quality: export::ARCHIVE_QUALITY,
             min_saving: MIN_SAVING,
             max_side: Some(MAX_SIDE),
@@ -466,7 +470,10 @@ fn write_one(job: &Job, opts: &Options, report: &mut FileReport) -> Result<()> {
         Edits::None => (store::original(photo), EditStack::default()),
         Edits::Stack(stack) => (store::original(photo), stack.clone()),
     };
-    let star = rating::read(photo).unwrap_or(0);
+    let star = match opts.no_star {
+        true => 0,
+        false => rating::read(photo).unwrap_or(0),
+    };
     let src_meta = std::fs::metadata(&original).map_err(|e| Error::io(&original, e))?;
     report.source_bytes = src_meta.len();
     let mtime = src_meta.modified().ok();

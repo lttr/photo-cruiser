@@ -118,6 +118,9 @@ enum Cmd {
         /// Only starred photos, also the ones named directly.
         #[arg(long)]
         starred: bool,
+        /// Leave the star out of the exported photos (rating 0); the photos keep theirs.
+        #[arg(long)]
+        no_star: bool,
         /// JPEG quality 1-100 (default: the archive preset, 92).
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
         quality: Option<u8>,
@@ -284,7 +287,7 @@ fn run(cmd: Cmd) -> Result<ExitCode, Fail> {
             }
             write_rendered(&file, &stack, &adjust, max_side, &output, 90, json)?
         }
-        Cmd::Export { inputs, output, starred, quality, max_side, edits, no_edits, json } => {
+        Cmd::Export { inputs, output, starred, no_star, quality, max_side, edits, no_edits, json } => {
             let edits = match (edits, no_edits) {
                 (Some(path), _) => match &inputs[..] {
                     [photo] if !photo.is_dir() => export_batch::Edits::Stack(read_edits(&path)?),
@@ -296,6 +299,7 @@ fn run(cmd: Cmd) -> Result<ExitCode, Fail> {
             let defaults = export_batch::Options::default();
             let opts = export_batch::Options {
                 starred,
+                no_star,
                 quality: quality.unwrap_or(defaults.quality),
                 max_side: (max_side > 0).then_some(max_side),
                 edits,

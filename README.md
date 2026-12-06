@@ -77,7 +77,7 @@ pcr export IMG.HEIC -o hero.jpg --max-side 1920 --quality 80
 | Size | longer side at most 4032 px (`--max-side N`, `0` = keep) | 4032 is the long side of 12 MP phone photos, so those keep every pixel. Bigger photos are scaled down (Lanczos). Fills a 5K screen; an A4 print gets about 345 ppi. |
 | Edits | applied, rendered once from the original | Saved photos aren't encoded twice: the export starts from the backup of the original. |
 | Unedited JPEGs | copied byte for byte unless re-encoding saves ≥ 20 % or the photo is over the size limit | No needless second lossy step; camera JPEGs still shrink by 40–60 %. |
-| Metadata | EXIF (turned upright), colour profile, star, file time | The archive keeps dates, camera, GPS and ratings. |
+| Metadata | EXIF (turned upright), colour profile, star, file time; `--no-star` leaves the star out | The archive keeps dates, camera, GPS and ratings. |
 | Failures | the rest is exported; exit code 4 and the report lists them | One broken photo doesn't stop an archive run. |
 
 Measurements behind these choices: `.aiwork/2026-11-17_batch-export/research.md`.

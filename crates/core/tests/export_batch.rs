@@ -114,6 +114,22 @@ fn starred_only_and_the_star_carries_over() {
 }
 
 #[test]
+fn no_star_leaves_the_star_out() {
+    let dir = tree(&[("img2.jpg", "img2.jpg"), ("img1.png", "img1.png"), ("img5.HEIC", "img5.HEIC")]);
+    let input = dir.path().join("in");
+    for name in ["img2.jpg", "img1.png", "img5.HEIC"] {
+        rating::star(&input.join(name), true).unwrap();
+    }
+    let r = run(dir.path(), &Options { starred: true, no_star: true, ..Options::default() });
+    assert_eq!(r.files.len(), 3);
+    for f in &r.files {
+        assert_ne!(f.action, "failed", "{:?}", f.error);
+        assert_eq!(rating::read(&f.output).unwrap(), 0, "{:?}", f.output);
+        assert!(rating::is_starred(rating::read(&f.source).unwrap()), "the photo keeps its star");
+    }
+}
+
+#[test]
 fn name_clash_jpeg_keeps_its_name() {
     let dir = tree(&[("img5.HEIC", "p.HEIC"), ("img2.jpg", "p.JPG"), ("img1.png", "p.png")]);
     let r = run(dir.path(), &Options::default());
