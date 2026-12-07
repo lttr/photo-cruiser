@@ -118,6 +118,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             fullscreen: s.fullscreen,
             original: s.original,
             grid,
+            video: s.is_video(),
             zoomed: !s.zoom.is_fit(),
             tree_panel: s.tree_panel && !s.fullscreen,
             tree: s.tree_panel && s.tree_focus && !s.fullscreen,
@@ -146,7 +147,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         None => content.into(),
     };
     // In the grid the overlay goes underneath: it only needs the keys, the cells the mouse.
-    let layers = if grid { stack![overlay, content] } else { stack![content, overlay] };
+    let mut layers = if grid { stack![overlay, content] } else { stack![content, overlay] };
+    // A video: a play button over its poster (or over the error, if it has none), above
+    // the overlay so that it gets the click.
+    if !grid && s.is_video() {
+        let play = button(star::play(96))
+            .padding(0)
+            .style(|_, _| button::Style::default())
+            .on_press(Action::Play { index: None }.into());
+        layers = layers.push(container(container(play).id("play")).center(Fill));
+    }
     let body_area = container(layers)
         .id("body")
         .style(move |_| container::Style::default().background(bg).color(Color::WHITE));
@@ -388,6 +398,15 @@ fn grid<'a>(s: &'a State) -> Element<'a, Message> {
             }
             false => content,
         };
+        // A video: the play button in the middle of its picture.
+        let video = s.is_video_at(i);
+        let content: Element<_> = match video {
+            true => {
+                let side = if s.layout == crate::grid::Layout::Small { 36 } else { 48 };
+                stack![content, container(star::play(side)).center_x(image_w).center_y(image_h)].into()
+            }
+            false => content,
+        };
         let failed = s.save_failed.contains_key(&folder.entries[i].path);
         let content: Element<_> = match failed {
             true => {
@@ -396,12 +415,13 @@ fn grid<'a>(s: &'a State) -> Element<'a, Message> {
             }
             false => content,
         };
-        let cell = button(content)
-            .padding(m.cell)
-            .width(w)
-            .height(h)
-            .style(theme::cell(selected, below))
-            .on_press(Action::ShowPhoto { index: Some(i) }.into());
+        let cell =
+            button(content).padding(m.cell).width(w).height(h).style(theme::cell(selected, below)).on_press(
+                match video {
+                    true => Action::Play { index: Some(i) }.into(),
+                    false => Action::ShowPhoto { index: Some(i) }.into(),
+                },
+            );
         let cell = container(cell);
         if selected { cell.id("selected").into() } else { cell.into() }
     };

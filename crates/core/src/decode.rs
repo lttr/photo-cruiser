@@ -1,5 +1,6 @@
 //! Decoding: the `image` crate for JPEG/PNG/GIF/WebP/BMP (EXIF orientation applied),
-//! system libheif for AVIF/HEIC/HEIF (libheif applies irot/imir itself).
+//! system libheif for AVIF/HEIC/HEIF (libheif applies irot/imir itself). A video decodes
+//! to its poster frame ([`crate::video`]).
 
 use crate::catalog::extension;
 use crate::source::one_at_a_time;
@@ -19,6 +20,8 @@ pub enum Format {
     Bmp,
     Avif,
     Heic,
+    /// Any video ([`crate::video`]): its poster frame.
+    Video,
 }
 
 impl Format {
@@ -32,6 +35,7 @@ impl Format {
             Format::Bmp => "bmp",
             Format::Avif => "avif",
             Format::Heic => "heic",
+            Format::Video => "video",
         }
     }
 
@@ -114,6 +118,10 @@ impl Decoded {
 }
 
 pub fn probe(path: &Path) -> Result<Probe> {
+    if crate::catalog::is_video(path) {
+        // It holds `one_at_a_time` itself.
+        return retry_io(|| crate::video::probe(path));
+    }
     retry_io(|| {
         let _one = one_at_a_time(path);
         probe_once(path)
@@ -146,6 +154,9 @@ pub fn decode(path: &Path) -> Result<Decoded> {
 }
 
 fn decode_once(path: &Path) -> Result<Decoded> {
+    if crate::catalog::is_video(path) {
+        return crate::video::poster(path);
+    }
     // Read first, decode from memory: the file is open only briefly (see `one_at_a_time`).
     let bytes = crate::source::read(path)?;
     if let Some(format) = Format::heif_from_path(path) {
@@ -181,6 +192,9 @@ pub fn embedded_preview(path: &Path) -> Result<Option<Decoded>> {
 /// [`embedded_preview`] whose aspect ratio may differ from the photo's by `tolerance`
 /// (relative).
 fn preview_within(path: &Path, tolerance: f64) -> Result<Option<Decoded>> {
+    if crate::catalog::is_video(path) {
+        return Ok(None);
+    }
     retry_io(|| {
         let _one = one_at_a_time(path);
         preview_within_once(path, tolerance)
@@ -268,6 +282,9 @@ pub struct Metadata {
 /// The ICC profile and EXIF of a photo, as far as its format has them. XMP and maker
 /// notes outside EXIF are not read (a saved photo loses them).
 pub fn metadata(path: &Path) -> Result<Metadata> {
+    if crate::catalog::is_video(path) {
+        return Ok(Metadata::default());
+    }
     retry_io(|| {
         let _one = one_at_a_time(path);
         metadata_once(path)
@@ -331,6 +348,7 @@ pub fn chroma_sampling(path: &Path) -> Result<(u8, u8)> {
             }
         }
         Format::Png | Format::Gif | Format::Bmp => (1, 1),
+        Format::Video => (2, 2),
     })
 }
 

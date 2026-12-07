@@ -20,6 +20,9 @@ pub struct Field {
 /// Focal length, Aperture, Shutter, ISO, Exposure comp., Program, Metering, Flash, White
 /// balance, Location, then always Size (after orientation) and File (format and size).
 pub fn fields(path: &Path) -> Result<Vec<Field>> {
+    if crate::catalog::is_video(path) {
+        return video_fields(path);
+    }
     let probe = crate::probe(path)?;
     let bytes = std::fs::metadata(path).map_err(|e| Error::io(path, e))?.len();
     // Unreadable metadata only means fewer fields.
@@ -33,6 +36,24 @@ pub fn fields(path: &Path) -> Result<Vec<Field>> {
     out.push(Field { label: "Size", value: size, link: None });
     let file = format!("{} · {}", probe.format.as_str().to_uppercase(), file_size(bytes));
     out.push(Field { label: "File", value: file, link: None });
+    Ok(out)
+}
+
+/// A video's length, size and file: `MP4 · H264 · 12.3 MB`.
+fn video_fields(path: &Path) -> Result<Vec<Field>> {
+    let v = crate::video::info(path)?;
+    let bytes = std::fs::metadata(path).map_err(|e| Error::io(path, e))?.len();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let container = crate::catalog::extension(&name).unwrap_or_default().to_uppercase();
+    let mut file = vec![container, v.codec.to_uppercase(), file_size(bytes)];
+    file.retain(|s| !s.is_empty());
+    let field = |label, value| Field { label, value, link: None };
+    let mut out = Vec::new();
+    if v.duration > 0.0 {
+        out.push(field("Length", crate::video::duration_text(v.duration)));
+    }
+    out.push(field("Size", format!("{} × {}", v.width, v.height)));
+    out.push(field("File", file.join(" · ")));
     Ok(out)
 }
 

@@ -117,6 +117,7 @@ pub fn load(photo: &Path) -> Result<Option<PhotoEdits>> {
 /// Replace the photo's current stack in its sidecar, keeping what Save recorded there.
 /// Stale edits are replaced.
 pub fn store_stack(photo: &Path, stack: &EditStack) -> Result<()> {
+    refuse_video(photo, stack)?;
     let mut edits = match load(photo) {
         Err(Error::StaleEdits { .. }) => None,
         res => res?,
@@ -124,6 +125,14 @@ pub fn store_stack(photo: &Path, stack: &EditStack) -> Result<()> {
     .unwrap_or_default();
     edits.stack = stack.clone();
     store(photo, &edits)
+}
+
+/// Videos have no edits ([`Error::Video`]); an empty stack is fine (nothing to do).
+fn refuse_video(photo: &Path, stack: &EditStack) -> Result<()> {
+    match crate::catalog::is_video(photo) && !stack.is_empty() {
+        true => Err(Error::Video { path: photo.to_path_buf() }),
+        false => Ok(()),
+    }
 }
 
 /// The photos of a folder whose edits were never saved (the app was killed before it
@@ -192,6 +201,7 @@ fn owned_backup(dir: &Path, f: &Found) -> Option<PathBuf> {
 /// isn't dirty is left alone (`action: "unchanged"`). On failure the photo is still
 /// there under its name, as the old file or the original.
 pub fn save(photo: &Path, stack: &EditStack) -> Result<SaveReport> {
+    refuse_video(photo, stack)?;
     let t0 = Instant::now();
     let (dir, name) = split(photo)?;
     // The star belongs to the photo, not to one of its files: the new file gets it.
@@ -367,6 +377,7 @@ fn save_format(source: &Path, format: Format, lossless: bool, animated: bool) ->
             format: "webp",
             quality: if lossless { "lossless".into() } else { QUALITY.to_string() },
         },
+        Format::Video => return Err(Error::Video { path: source.to_path_buf() }),
         Format::Avif | Format::Heic | Format::Bmp | Format::Gif => Target {
             encoding: default_jpeg(JpegSettings::default()),
             converted: true,

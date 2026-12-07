@@ -279,7 +279,7 @@ fn chroma_sampling_follows_the_original() {
 fn files_pcr_cant_read_are_listed() {
     let dir = tree(&[("img2.jpg", "img2.jpg"), ("notes.txt", "a/notes.txt"), ("img2.jpg", ".hidden/y.jpg")]);
     let input = dir.path().join("in");
-    for name in ["clip.MOV", "a/scan.tif", "img2.jpg.xmp", "IMG_1.AAE", ".DS_Store", ".hidden/v.mp4"] {
+    for name in ["song.mp3", "a/scan.tif", "img2.jpg.xmp", "IMG_1.AAE", ".DS_Store", ".hidden/v.mp4"] {
         std::fs::write(input.join(name), b"x").unwrap();
     }
     let r = run(dir.path(), &Options::default());
@@ -288,7 +288,7 @@ fn files_pcr_cant_read_are_listed() {
         .iter()
         .map(|p| p.strip_prefix(&r.inputs[0]).unwrap().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(rel, ["clip.MOV", "a/notes.txt", "a/scan.tif"], "sidecars and hidden files aren't listed");
+    assert_eq!(rel, ["song.mp3", "a/notes.txt", "a/scan.tif"], "sidecars and hidden files aren't listed");
     assert_eq!((r.count, r.failed), (1, 0), "a warning, not a failure");
 }
 
@@ -450,4 +450,45 @@ fn edits_given_or_none() {
     assert_eq!((r.files[0].width, r.files[0].height), (320, 240));
     let r = run_on(d, &["img2.jpg"], "own.jpg", &Options::default()).unwrap();
     assert_eq!((r.files[0].width, r.files[0].height), (100, 50));
+}
+
+#[test]
+fn videos_are_copied_with_their_names_and_stars() {
+    let dir = tree(&[
+        ("video/clip.mp4", "clip.mp4"),
+        ("video/portrait.MOV", "a/portrait.MOV"),
+        ("video/photo.jpg", "a/photo.jpg"),
+        ("img1.png", "a/portrait.png"),
+        ("video/clip.mp4", "rejected.mp4"),
+    ]);
+    let input = dir.path().join("in");
+    let mtime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    std::fs::File::options().write(true).open(input.join("clip.mp4")).unwrap().set_modified(mtime).unwrap();
+    rating::star(&input.join("a/portrait.MOV"), true).unwrap();
+    rating::reject(&input.join("rejected.mp4"), true).unwrap();
+    let r = run(dir.path(), &Options::default());
+    assert_eq!(
+        listing(&dir.path().join("out")),
+        ["a/photo.jpg", "a/portrait.MOV", "a/portrait.MOV.xmp", "a/portrait.jpg", "clip.mp4"],
+        "videos keep their names; the star in a sidecar; rejected left out"
+    );
+    assert_eq!((r.count, r.failed), (4, 0));
+    assert!(r.unreadable.is_empty(), "{:?}", r.unreadable);
+    let clip = file(&r, "clip.mp4");
+    assert_eq!((clip.action, clip.reason, clip.width, clip.height), ("copied", "video", 160, 120));
+    let out = dir.path().join("out");
+    assert_eq!(std::fs::read(out.join("clip.mp4")).unwrap(), std::fs::read(input.join("clip.mp4")).unwrap());
+    assert_eq!(std::fs::metadata(out.join("clip.mp4")).unwrap().modified().unwrap(), mtime);
+    assert_eq!(rating::read(&out.join("a/portrait.MOV")).unwrap(), 1);
+
+    // Starred only: just the starred video. Without the star: no sidecar.
+    let starred = Options { starred: true, no_star: true, ..Options::default() };
+    let r = export(std::slice::from_ref(&input), &dir.path().join("starred"), &starred).unwrap();
+    assert_eq!(r.count, 1);
+    assert_eq!(listing(&dir.path().join("starred")), ["a/portrait.MOV"]);
+
+    // One video to a file of a video type.
+    let one = dir.path().join("one.mp4");
+    export(&[input.join("clip.mp4")], &one, &Options::default()).unwrap();
+    assert!(one.is_file());
 }

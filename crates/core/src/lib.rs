@@ -31,6 +31,7 @@ pub mod store;
 pub mod straighten;
 pub mod tones;
 pub mod tree;
+pub mod video;
 pub mod vignette;
 pub mod warmth;
 pub mod zoom;

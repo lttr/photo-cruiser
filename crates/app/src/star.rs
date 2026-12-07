@@ -1,4 +1,5 @@
-//! The star of a photo to keep and the mark of a rejected one: images drawn once here,
+//! The star of a photo to keep, the mark of a rejected one and the play button of a video:
+//! images drawn once here,
 //! antialiased (the app turns the renderer's antialiasing off) and independent of the
 //! font's glyphs.
 
@@ -108,6 +109,34 @@ fn reject_handle() -> Handle {
 /// The mark of a rejected photo, `side` units wide and high.
 pub fn rejected<'a>(side: u16) -> Element<'a, Message> {
     badge(reject_handle(), side)
+}
+
+fn play_handle() -> Handle {
+    static PLAY: OnceLock<Handle> = OnceLock::new();
+    PLAY.get_or_init(|| {
+        // A dark disc with a light rim and a white triangle pointing right, a little right
+        // of centre so it looks centred.
+        let (r, rim) = (0.47, 0.03);
+        let (left, right, half) = (0.39, 0.70, 0.18);
+        draw(|x, y| {
+            let d = ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt();
+            let in_triangle =
+                x >= left && x <= right && (y - 0.5).abs() <= half * (right - x) / (right - left);
+            match d {
+                d if d <= r - rim && in_triangle => Some([255, 255, 255]),
+                d if d <= r - rim => Some([25, 25, 25]),
+                d if d <= r => Some([235, 235, 235]),
+                _ => None,
+            }
+        })
+    })
+    .clone()
+}
+
+/// The play button of a video, `side` units wide and high.
+pub fn play<'a>(side: u16) -> Element<'a, Message> {
+    let side = f32::from(side);
+    iced::widget::image(play_handle()).width(side).height(side).opacity(0.85).into()
 }
 
 fn badge<'a>(handle: Handle, side: u16) -> Element<'a, Message> {

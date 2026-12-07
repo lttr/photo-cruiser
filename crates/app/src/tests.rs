@@ -2850,3 +2850,105 @@ fn folder_tree_in_the_window() {
     h.keys(Key::Named(Named::ArrowRight), 1);
     assert!(h.status().contains("2 / 2"), "Esc: the keys are the photos' again; {}", h.status());
 }
+
+#[test]
+fn update_videos_play_and_are_never_edited() {
+    let dir = fixtures().join("video");
+    let mut s = opened(&dir);
+    s.apply(&Action::SetLayout { layout: Layout::Small });
+    settle(&mut s);
+    let entries: Vec<_> = s.folder.as_ref().unwrap().entries.iter().map(|e| e.name.clone()).collect();
+    assert_eq!(entries, ["clip.mp4", "photo.jpg", "portrait.MOV"]);
+    assert!(s.is_video() && s.is_video_at(2) && !s.is_video_at(1));
+    assert!((0..3).all(|i| s.thumbs.get(i).is_some_and(|t| t.is_ok())), "posters as thumbnails");
+    assert!(s.status().contains("video, Enter plays it"), "{}", s.status());
+
+    // A click on a video in the grid plays it at once; the grid stays.
+    let clip = dir.join("clip.mp4");
+    assert_eq!(s.apply(&Action::Play { index: Some(0) }), Effect::Open(clip.to_string_lossy().into()));
+    assert_eq!(s.view, View::Grid);
+    let portrait = dir.join("portrait.MOV");
+    assert_eq!(s.apply(&Action::Play { index: Some(2) }), Effect::Open(portrait.to_string_lossy().into()));
+    assert_eq!(s.index, 2);
+    assert_eq!(s.dump(None, None).played, [clip.display().to_string(), portrait.display().to_string()]);
+
+    // Its poster in the photo view, upright.
+    s.apply(&Action::ShowPhoto { index: None });
+    settle(&mut s);
+    assert_eq!(s.picture().unwrap().source, (120, 160));
+
+    // Edits only say they can't be done.
+    for a in [
+        Action::RotateRight,
+        Action::ToggleCrop,
+        Action::OpenTool { tool: Tool::Exposure },
+        Action::Save,
+        Action::ShowOriginal { on: true },
+    ] {
+        s.notice = None;
+        s.apply(&a);
+        settle(&mut s);
+        assert!(s.stack().is_empty() && s.mode == Mode::Browse && s.tool.is_none(), "{a:?}");
+        assert_eq!(s.notice.as_deref(), Some("videos can't be edited"), "{a:?}");
+    }
+    assert!(!dir.join(".photo-cruiser").exists(), "no sidecar for a video");
+    let labels: Vec<_> = crate::palette::commands(&s).into_iter().map(|c| c.label).collect();
+    assert!(labels.contains(&"Play video".to_string()) && !labels.iter().any(|l| l.starts_with("Crop")));
+
+    // The star works (in a sidecar).
+    s.apply(&Action::ToggleStar);
+    settle(&mut s);
+    assert_eq!(photo_cruiser_core::rating::read(&portrait).unwrap(), 1);
+
+    // A photo doesn't play.
+    s.apply(&Action::Goto { index: 1 });
+    assert_eq!(s.apply(&Action::Play { index: None }), Effect::None);
+    assert!(s.errors.last().unwrap().contains("not a video"));
+    assert!(!s.status().contains("video"));
+}
+
+#[test]
+fn enter_and_space_play_a_video() {
+    use crate::crop_overlay::key_message;
+    use iced::keyboard::Modifiers;
+    let on = |k: Named, m: Modes| match key_message(&Key::Named(k), &Key::Named(k), Modifiers::empty(), m) {
+        Some(Message::Action(a)) => Some(a),
+        _ => None,
+    };
+    let video = Modes { video: true, ..Modes::default() };
+    let play = Some(Action::Play { index: None });
+    assert_eq!(on(Named::Enter, video), play);
+    assert_eq!(on(Named::Space, video), play);
+    assert_eq!(on(Named::Enter, Modes { grid: true, ..video }), play, "from the grid at once");
+    assert_eq!(
+        on(Named::Enter, Modes { grid: true, ..Modes::default() }),
+        Some(Action::ShowPhoto { index: None })
+    );
+    assert_eq!(on(Named::Space, Modes::default()), None);
+}
+
+#[test]
+fn play_button_click_plays_the_video() {
+    let cfg = Config {
+        folder: Some(fixtures().join("video")),
+        max_side: TEST_MAX_SIDE,
+        transition: Duration::ZERO,
+        script: None,
+        settings: None,
+    };
+    let mut h = Harness::new(app::application(cfg));
+    // Into the photo view by the photo, then back to the video.
+    h.keys(Key::Named(Named::ArrowRight), 1);
+    h.keys(Key::Named(Named::Enter), 1);
+    h.until("photo.jpg shown", |h| h.status().starts_with("2 / 3") && h.bounds("photo").is_some());
+    assert!(h.bounds("play").is_none(), "no play button on a photo");
+    h.keys(Key::Named(Named::ArrowLeft), 1);
+    h.until("clip.mp4 shown", |h| h.status().starts_with("1 / 3 · video") && h.bounds("photo").is_some());
+    let play = h.bounds("play").expect("play button");
+    assert!(!h.status().contains("playing"));
+    h.run(Interaction::Mouse(Mouse::Click {
+        button: Button::Left,
+        target: Some(Target::Point(play.center())),
+    }));
+    h.until("playing", |h| h.status().contains("playing in the video player"));
+}

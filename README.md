@@ -6,6 +6,8 @@ It's built to be driven by agents as well as people. The CLI can print JSON, and
 
 Supported formats: JPEG, PNG, GIF, WebP, BMP, and AVIF/HEIC/HEIF through the system libheif. EXIF orientation is respected.
 
+Videos (MP4, MOV, MKV, WebM, AVI, M4V, 3GP, MTS/M2TS, MPEG, WMV) show among the photos with a play button and their frame at 1 s as the picture. `Enter`, `Space` or a click plays one in the system's video player. They take a star or reject (in a `.xmp` sidecar) but no edits, and export copies them unchanged under their own names. The picture and size need `ffmpeg` and `ffprobe` on the `PATH`.
+
 ## Principle: fewest steps
 
 Processing photos should take as few steps as possible. Whatever the app can do on its own, it does, instead of asking. For example, edits are saved when you move on to the next photo: there's no "save changes?" prompt and no Save step to remember. Anything done automatically must be undoable; the original photo is always kept.
@@ -68,7 +70,7 @@ pcr export IMG.HEIC -o hero.jpg --max-side 1920 --quality 80
 | --- | --- | --- |
 | Output | a new file, or a folder that is new or empty | Nothing is ever overwritten or merged. To export again, pick a new name. |
 | Which photos | all; `--starred` for starred only (also photos named directly) | Hidden folders such as `.photo-cruiser/` are skipped. |
-| Format | JPEG (`-o x.png` for one photo writes a PNG) | Opens everywhere. HEIC, PNG, WebP, … become `<name>.jpg`; JPEGs keep their names. |
+| Format | JPEG (`-o x.png` for one photo writes a PNG) | Opens everywhere. HEIC, PNG, WebP, … become `<name>.jpg`; JPEGs keep their names. Videos are copied as they are. |
 | Encoder | [`mozjpeg-rs`](https://crates.io/crates/mozjpeg-rs) 0.9 (pure Rust port of Mozilla's mozjpeg, BSD-3-Clause), preset `max_compression`: progressive, optimised scans, trellis quantisation, deringing | About 25 % smaller than the `jpeg-encoder` crate (used before, still used by Save) at the same visual quality. Progressive adds 4 % at no loss. Encoding is slower (about 0.4 s per photo on 8 cores), which is fine for an archive. Not chosen: `jpegli-rs` (AGPL-3.0, deprecated) and the C `mozjpeg` crate (same output, needs cmake and nasm). |
 | Decoding | `image` crate (JPEG via zune-jpeg, PNG, GIF, WebP, BMP); system libheif via `libheif-rs` (HEIC, AVIF) | The same decoders as the rest of the app. Progressive output was checked to decode identically with zune-jpeg and libjpeg. |
 | Scaling | `image` crate, Lanczos3 | Sharper than the quick filter the app uses for previews. |

@@ -33,6 +33,9 @@ keeps its untouched original in a backup, so any save can be reverted.
 <dir>/.photo-cruiser/originals/IMG_1234.jpg     the untouched original, moved there by the first save
 ```
 
+- Videos list among the photos (`pcr list`, `pcr info` gives their size; `render` writes their
+  poster frame). They take a star in a `<video>.xmp` sidecar but no edits: `save` and edit stacks on
+  a video fail with `video`.
 - A photo without a sidecar has no edits. The first save moves the original into `originals/` and writes
   the rendered result under the photo's name. Later saves render from that original again, so quality
   never degrades and edits never stack up: each save replaces the previous result.
@@ -189,7 +192,7 @@ themselves. Two common calls:
 Rules, the same for every input:
 
 - `-o` is a **file** when the input is exactly one photo and `OUT` ends in `.jpg`, `.jpeg` or
-  `.png`. It must not exist (exit 2 `name_taken`, never overwritten); its folder must. `.png`
+  `.png`, or one video and `OUT` has a video extension. It must not exist (exit 2 `name_taken`, never overwritten); its folder must. `.png`
   writes a PNG (its star goes into `OUT.xmp`).
 - Otherwise `-o` is a **folder**: created if missing (its parent must exist), and if it exists it
   must be empty (exit 2 `not_empty`): nothing is ever overwritten or merged. To export again, pick a
@@ -216,14 +219,18 @@ Rules, the same for every input:
   written into its JPEG fails. Always pass `--no-star` (exported photos get rating 0, the photos
   keep theirs), unless the user asks to keep the stars. To clear stars in an earlier export,
   `pcr star --off` its files.
-- Files in the input folders that aren't photos pcr can read (videos, TIFF, RAW, documents) aren't
-  exported. They're listed in `unreadable`, with a warning on stderr that counts them by extension.
+- Videos (`.mp4`, `.mov`, `.mkv`, `.webm`, `.avi`, `.m4v`, `.3gp`, `.mts`, `.m2ts`, `.mpg`, `.mpeg`,
+  `.wmv`) are copied byte for byte under their own names, with their file time (`action: "copied"`,
+  `reason: "video"`); `--max-side`, `--quality` and edits don't apply. Their star goes into
+  `<video>.xmp` next to the copy. Stars, rejects and `--starred` work as for photos.
+- Files in the input folders that are neither photos pcr can read nor videos (TIFF, RAW, documents)
+  aren't exported. They're listed in `unreadable`, with a warning on stderr that counts them by extension.
   Exit stays 0. Always tell the user about them (e.g. "120 .mov and 3 .tif weren't exported"), so
   they can copy them themselves. XMP sidecars, `.aae` files and hidden files aren't listed.
 - One photo failing doesn't stop the rest: exit 4, and its entry has `action: "failed"` and `error`
   (`kind`, `message`). That holds for a single photo too.
 - The report has the same shape for every call. Per file: `source`, `output`, `action` (`encoded`,
-  `copied`, `failed`), `reason` (`edited`, `converted`, `resized`, `smaller`, `original`),
+  `copied`, `failed`), `reason` (`edited`, `converted`, `resized`, `smaller`, `original`, `video`),
   `resized`, `renamed`, `width`, `height`, `sampling`, `bytes`, `source_bytes`; totals `count`,
   `encoded`, `copied`, `failed`, `bytes`, `source_bytes`; `inputs` (absolute paths), `output`,
   `unreadable` (paths).
@@ -249,6 +256,8 @@ when the user asks to see the photos.
 | `edits` | 3 | invalid edit stack JSON (the message says what's wrong) |
 | `empty_crop` | 3 | the crop is outside the image |
 | `animated` | 3 | animated images can't be saved |
+| `video` | 3 | videos can't be edited or saved, only exported |
+| `no_ffmpeg` | 2 | a video's size or poster frame needs `ffmpeg`/`ffprobe`, which aren't installed |
 | `high_bit_depth` | 3 | 16-bit images can't be saved |
 
 `export` exits 4 when some photos failed and the others were exported; the report lists them.

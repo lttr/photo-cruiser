@@ -6,8 +6,9 @@
 //!
 //! Exit codes: 0 ok, 1 usage, 2 I/O (missing files, write/encode failures, unsupported
 //! output extension, a read-only folder or a taken name on save, missing `photo-cruiser`
-//! binary), 3 decode (corrupt or unsupported input image, invalid edits JSON, a crop that
-//! is empty after clamping to the image, an animated or 16-bit image on save), 4 some
+//! binary, no ffmpeg for a video), 3 decode (corrupt or unsupported input image, invalid
+//! edits JSON, a crop that is empty after clamping to the image, an animated or 16-bit
+//! image or a video on save), 4 some
 //! photos of an `export` failed (the others are exported; see the report).
 
 mod skill;
@@ -31,8 +32,8 @@ use std::time::Instant;
 const AFTER_HELP: &str = "\
 --json prints pretty JSON to stdout; on failure {\"error\": {\"kind\", \"message\"}}.
 Exit codes: 0 ok, 1 usage, 2 I/O (incl. encode, unsupported output format, read-only
-folder, name taken, export output taken or not empty), 3 decode (incl. unsupported input, invalid edits JSON, crop outside
-the image, animated or 16-bit image), 4 export failed for some photos (see the report).";
+folder, name taken, export output taken or not empty, no ffmpeg), 3 decode (incl. unsupported input, invalid edits
+JSON, crop outside the image, animated or 16-bit image, editing a video), 4 export failed for some photos (see the report).";
 
 #[derive(Parser)]
 #[command(name = "pcr", version, about = "Photo Cruiser command line", after_help = AFTER_HELP)]
@@ -210,12 +211,14 @@ impl From<Error> for Fail {
             | Error::UnsupportedOutput { .. }
             | Error::ReadOnly { .. }
             | Error::NameTaken { .. }
+            | Error::NoFfmpeg { .. }
             | Error::NotEmpty { .. } => 2,
             Error::Unsupported { .. }
             | Error::Decode { .. }
             | Error::Edits(_)
             | Error::EmptyCrop(_)
             | Error::Animated { .. }
+            | Error::Video { .. }
             | Error::HighBitDepth { .. }
             | Error::StaleEdits { .. } => 3,
         };

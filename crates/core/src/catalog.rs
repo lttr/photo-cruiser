@@ -1,4 +1,4 @@
-//! A folder of photos: filtering and natural ordering.
+//! A folder of photos (and videos, which list among them): filtering and natural ordering.
 
 use crate::Result;
 use crate::source::{LocalDir, Source};
@@ -22,7 +22,7 @@ pub struct Folder {
 }
 
 impl Folder {
-    /// List a local directory: top level only, hidden files skipped, known photo
+    /// List a local directory: top level only, hidden files skipped, known photo and video
     /// extensions (case-insensitive), natural case-insensitive order.
     pub fn open(path: impl AsRef<Path>) -> Result<Folder> {
         let path = path.as_ref();
@@ -33,7 +33,7 @@ impl Folder {
         let mut entries: Vec<Entry> = source
             .list()?
             .into_iter()
-            .filter(|e| e.is_file && !e.name.starts_with('.') && is_photo_name(&e.name))
+            .filter(|e| e.is_file && !e.name.starts_with('.') && is_listed_name(&e.name))
             .map(|e| Entry { name: e.name, path: e.path })
             .collect();
         entries.sort_by(|a, b| natural_cmp(&a.name, &b.name));
@@ -56,6 +56,21 @@ pub fn extension(name: &str) -> Option<String> {
 
 pub fn is_photo_name(name: &str) -> bool {
     extension(name).is_some_and(|e| EXTENSIONS.contains(&e.as_str()))
+}
+
+/// A video by its extension ([`crate::video::EXTENSIONS`]). Works on paths too.
+pub fn is_video_name(name: &str) -> bool {
+    extension(name).is_some_and(|e| crate::video::EXTENSIONS.contains(&e.as_str()))
+}
+
+/// [`is_video_name`] for a path.
+pub fn is_video(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| is_video_name(&n.to_string_lossy()))
+}
+
+/// A photo or a video: what a [`Folder`] lists.
+pub fn is_listed_name(name: &str) -> bool {
+    is_photo_name(name) || is_video_name(name)
 }
 
 /// Natural, case-insensitive compare: digit runs compare numerically (`img2 < img10`).
@@ -130,9 +145,10 @@ mod tests {
             ("dir.jpg", false),
             ("noext", true),
             ("c.Avif", true),
+            ("clip.MOV", true),
         ]);
         let f = Folder::from_source(Path::new("x"), &src).unwrap();
         let names: Vec<_> = f.entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["a.jpg", "b.HEIC", "c.Avif"]);
+        assert_eq!(names, ["a.jpg", "b.HEIC", "c.Avif", "clip.MOV"]);
     }
 }

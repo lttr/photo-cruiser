@@ -1,0 +1,154 @@
+//! Videos: listed among the photos, shown by a poster frame, played in the system's video
+//! player, exported as a copy. Never edited.
+//!
+//! The poster and the size come from the `ffmpeg` and `ffprobe` programs (FFmpeg reads
+//! every common container and codec; linking it would add a large native dependency for
+//! one frame). Both apply the video's rotation, so a phone's portrait clip stands upright.
+//! Without them, a video lists but shows [`Error::NoFfmpeg`].
+
+use crate::decode::{Decoded, Format, Probe};
+use crate::source::one_at_a_time;
+use crate::{Error, Result};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Extensions (lower case) listed as videos.
+pub const EXTENSIONS: &[&str] =
+    &["mp4", "m4v", "mov", "mkv", "webm", "avi", "3gp", "mts", "m2ts", "mpg", "mpeg", "wmv"];
+
+/// The poster is the frame this far in (past a fade-in or a shaky start), or the first
+/// one of a shorter clip.
+const POSTER_AT_S: &str = "1";
+
+/// Size, length and codec, from the container's headers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Info {
+    /// Displayed size: after the rotation.
+    pub width: u32,
+    pub height: u32,
+    /// Seconds; 0 if the container doesn't say.
+    pub duration: f64,
+    /// FFmpeg's name of the video codec (`h264`, `hevc`, `vp9`, …).
+    pub codec: String,
+}
+
+pub fn info(path: &Path) -> Result<Info> {
+    let _one = one_at_a_time(path);
+    let out = run(
+        path,
+        Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v:0", "-of", "json", "-show_entries"])
+            .arg(
+                "stream=width,height,codec_name:stream_side_data=rotation:stream_tags=rotate:format=duration",
+            )
+            .arg(path),
+    )?;
+    parse_info(&out).ok_or_else(|| Error::decode(path, "no video stream"))
+}
+
+fn parse_info(json: &[u8]) -> Option<Info> {
+    let v: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let s = v.get("streams")?.get(0)?;
+    let (w, h) = (s.get("width")?.as_u64()? as u32, s.get("height")?.as_u64()? as u32);
+    // Newer FFmpeg reports a display matrix, older a `rotate` tag.
+    let side = s.get("side_data_list").and_then(|l| l.as_array()).into_iter().flatten();
+    let rotation = side
+        .filter_map(|d| d.get("rotation")?.as_f64())
+        .next()
+        .or_else(|| s.get("tags")?.get("rotate")?.as_str()?.parse().ok())
+        .unwrap_or(0.0);
+    let quarter = (rotation / 90.0).round() as i64;
+    let (width, height) = if quarter % 2 != 0 { (h, w) } else { (w, h) };
+    let duration = v.get("format").and_then(|f| f.get("duration")?.as_str()?.parse().ok()).unwrap_or(0.0);
+    let codec = s.get("codec_name").and_then(|c| c.as_str()).unwrap_or_default().to_string();
+    Some(Info { width, height, duration, codec })
+}
+
+pub fn probe(path: &Path) -> Result<Probe> {
+    let i = info(path)?;
+    Ok(Probe { format: Format::Video, width: i.width, height: i.height, orientation: 1 })
+}
+
+/// The poster frame at full size, upright.
+pub fn poster(path: &Path) -> Result<Decoded> {
+    let _one = one_at_a_time(path);
+    let mut bmp = frame(path, POSTER_AT_S)?;
+    if bmp.is_empty() {
+        // Shorter than that: no frame there.
+        bmp = frame(path, "0")?;
+    }
+    if bmp.is_empty() {
+        return Err(Error::decode(path, "no video frame"));
+    }
+    let image = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp)
+        .map_err(|e| Error::decode(path, e))?
+        .into_rgba8();
+    let (source_width, source_height) = image.dimensions();
+    Ok(Decoded { image, format: Format::Video, source_width, source_height })
+}
+
+/// One frame at `at` seconds as a BMP (quick to write and read); empty past the end.
+fn frame(path: &Path, at: &str) -> Result<Vec<u8>> {
+    run(
+        path,
+        Command::new("ffmpeg").args(["-v", "error", "-nostdin", "-ss", at, "-i"]).arg(path).args([
+            "-frames:v",
+            "1",
+            "-an",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "bmp",
+            "-",
+        ]),
+    )
+}
+
+fn run(path: &Path, cmd: &mut Command) -> Result<Vec<u8>> {
+    let out = cmd.stdin(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Error::NoFfmpeg { path: path.to_path_buf() },
+        _ => Error::io(path, e),
+    })?;
+    if !out.status.success() {
+        if !path.exists() {
+            return Err(Error::io(path, std::io::ErrorKind::NotFound.into()));
+        }
+        return Err(Error::decode(path, String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+    }
+    Ok(out.stdout)
+}
+
+/// `1:05`, `12:00`, `1:02:03`; under 10 s with a tenth: `3.4 s`.
+pub fn duration_text(seconds: f64) -> String {
+    if seconds < 10.0 {
+        return format!("{seconds:.1} s");
+    }
+    let s = seconds.round() as u64;
+    match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_turns_the_size_with_the_rotation() {
+        let json = br#"{"streams":[{"codec_name":"h264","width":160,"height":120,
+            "side_data_list":[{"rotation":-90}]}],"format":{"duration":"2.000000"}}"#;
+        let i = parse_info(json).unwrap();
+        assert_eq!((i.width, i.height, i.duration, i.codec.as_str()), (120, 160, 2.0, "h264"));
+        let old = br#"{"streams":[{"width":160,"height":120,"tags":{"rotate":"180"}}]}"#;
+        assert_eq!(parse_info(old).map(|i| (i.width, i.height, i.duration)), Some((160, 120, 0.0)));
+        assert_eq!(parse_info(br#"{"streams":[]}"#), None);
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(duration_text(3.42), "3.4 s");
+        assert_eq!(duration_text(65.2), "1:05");
+        assert_eq!(duration_text(3723.0), "1:02:03");
+    }
+}

@@ -112,7 +112,11 @@ pub fn commands(s: &State) -> Vec<Command> {
                 }
             }
         }
-        edits(s, &mut c);
+        match s.is_video() {
+            // A video has no edits; it plays.
+            true => c.push(cmd("Play video", "Enter", Action::Play { index: None })),
+            false => edits(s, &mut c),
+        }
     }
     c.sort_by_cached_key(|c| sort_key(&c.label));
     c

@@ -13,6 +13,8 @@
 //!   [`Options::min_saving`] smaller (a high-quality camera JPEG), or the photo is bigger
 //!   than [`Options::max_side`]; then that is written.
 //! - Everything else (HEIC, PNG, WebP, …) is encoded.
+//! - Videos are copied byte for byte under their own names, with the file time; their star
+//!   goes into an `.xmp` sidecar next to the copy. Nothing else applies to them.
 //! - Photos bigger than [`Options::max_side`] are scaled down (Lanczos).
 //! - Chroma sampling follows the original (4:2:2 stays 4:2:2, PNG gets 4:4:4).
 //! - ICC and EXIF (patched like Save does), the star and the file time carry over;
@@ -21,8 +23,8 @@
 //!   rejected photo given directly is exported.
 //!
 //! Nothing is ever overwritten. One photo failing doesn't stop the others; it is listed in
-//! the report. So are the files in the input folders that aren't photos pcr can read
-//! (videos, TIFF, …), which aren't exported at all.
+//! the report. So are the files in the input folders that are neither photos pcr can read
+//! nor videos (TIFF, RAW, …), which aren't exported at all.
 //!
 //! The defaults ([`Options::default`]) and why: the README's "Export and archive" table, with
 //! the measurements in `.aiwork/2026-11-17_batch-export/research.md`.
@@ -110,8 +112,8 @@ pub struct Report {
     pub bytes: u64,
     pub ms: f64,
     pub files: Vec<FileReport>,
-    /// Files in the input folders that aren't photos pcr can read (videos, TIFF, RAW,
-    /// documents), so nothing was exported for them. Hidden files and [`COMPANIONS`] aren't
+    /// Files in the input folders that are neither photos pcr can read nor videos (TIFF,
+    /// RAW, documents), so nothing was exported for them. Hidden files and [`COMPANIONS`] aren't
     /// listed.
     pub unreadable: Vec<PathBuf>,
     /// Rejected photos in the input folders, left out (never with `starred`: those aren't
@@ -127,7 +129,7 @@ pub struct FileReport {
     pub action: &'static str,
     /// Why: `edited`, `converted` (not a JPEG, or written as PNG), `resized` (unedited JPEG
     /// bigger than `max_side`), `smaller` (re-encoded unedited JPEG), `original` (copied:
-    /// re-encoding wouldn't save enough). Empty when failed.
+    /// re-encoding wouldn't save enough), `video` (copied). Empty when failed.
     pub reason: &'static str,
     /// Scaled down to `max_side`.
     pub resized: bool,
@@ -176,13 +178,17 @@ impl Input {
 }
 
 /// Whether `output` names a file for `inputs`: exactly one photo, and an output ending in
-/// `.jpg`, `.jpeg` or `.png`. Then it says whether that is a PNG.
+/// `.jpg`, `.jpeg` or `.png` (or one video, and an output with a video extension). Then it
+/// says whether that is a PNG.
 pub fn file_output(inputs: &[PathBuf], output: &Path) -> Option<bool> {
     let [input] = inputs else { return None };
     if input.is_dir() {
         return None;
     }
     let name = output.file_name()?.to_string_lossy();
+    if catalog::is_video(input) {
+        return catalog::is_video_name(&name).then_some(false);
+    }
     match catalog::extension(&name)?.as_str() {
         "jpg" | "jpeg" => Some(false),
         "png" => Some(true),
@@ -363,7 +369,7 @@ fn walk(
         }
         match e.file_type() {
             Ok(t) if t.is_dir() => subdirs.push((name, path)),
-            Ok(_) if path.is_file() && !catalog::is_photo_name(&name) => {
+            Ok(_) if path.is_file() && !catalog::is_listed_name(&name) => {
                 let ext = catalog::extension(&name).unwrap_or_default();
                 if !COMPANIONS.contains(&ext.as_str()) {
                     files.push((name, path));
@@ -398,9 +404,9 @@ fn unique_name(stem: &str, ext: &str, taken: &mut HashSet<String>) -> String {
     name
 }
 
-/// Output paths: `output/<rel>/`, JPEG names kept, other formats as `<stem>.jpg`. A name
-/// taken already (case-insensitive) gets ` (2)`, ` (3)`, …: JPEGs keep their own names
-/// first, then the converted photos are named, each in walk order.
+/// Output paths: `output/<rel>/`, JPEG and video names kept, other formats as `<stem>.jpg`.
+/// A name taken already (case-insensitive) gets ` (2)`, ` (3)`, …: JPEGs and videos keep
+/// their own names first, then the converted photos are named, each in walk order.
 fn plan(output: &Path, photos: &[(PathBuf, PathBuf)]) -> Vec<Job> {
     let mut taken: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     let mut jobs: Vec<Option<Job>> = vec![None; photos.len()];
@@ -408,13 +414,13 @@ fn plan(output: &Path, photos: &[(PathBuf, PathBuf)]) -> Vec<Job> {
         for (i, (photo, rel)) in photos.iter().enumerate() {
             let name = photo.file_name().unwrap_or_default().to_string_lossy();
             let ext = catalog::extension(&name).unwrap_or_default();
-            let is_jpeg = matches!(ext.as_str(), "jpg" | "jpeg");
-            if is_jpeg != jpegs_first {
+            let keeps_name = matches!(ext.as_str(), "jpg" | "jpeg") || catalog::is_video_name(&name);
+            if keeps_name != jpegs_first {
                 continue;
             }
             let stem = Path::new(&*name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            // A JPEG keeps its extension as written (`.JPG`, `.jpeg`).
-            let ext = match is_jpeg {
+            // A JPEG or video keeps its extension as written (`.JPG`, `.jpeg`, `.MOV`).
+            let ext = match keeps_name {
                 true => name.rsplit('.').next().unwrap_or("jpg").to_string(),
                 false => "jpg".to_string(),
             };
@@ -459,6 +465,9 @@ fn export_one(job: &Job, opts: &Options) -> FileReport {
 
 fn write_one(job: &Job, opts: &Options, report: &mut FileReport) -> Result<()> {
     let photo = &job.source;
+    if catalog::is_video(photo) {
+        return copy_video(job, opts, report);
+    }
     // Edits changed by another program since our save are ignored, as everywhere: the
     // photo file then counts as the original.
     let (original, stack) = match &opts.edits {
@@ -530,6 +539,42 @@ fn write_one(job: &Job, opts: &Options, report: &mut FileReport) -> Result<()> {
     if let Some(t) = mtime {
         set_mtime(&job.output, t);
     }
+    report.bytes = std::fs::metadata(&job.output).map_err(|e| Error::io(&job.output, e))?.len();
+    Ok(())
+}
+
+/// A video: a byte-for-byte copy, its star in a sidecar next to it.
+fn copy_video(job: &Job, opts: &Options, report: &mut FileReport) -> Result<()> {
+    let video = &job.source;
+    let star = match opts.no_star {
+        true => 0,
+        false => rating::read(video).unwrap_or(0),
+    };
+    let meta = std::fs::metadata(video).map_err(|e| Error::io(video, e))?;
+    report.source_bytes = meta.len();
+    // The size is only for the report: without ffprobe the copy still happens.
+    if let Ok(p) = decode::probe(video) {
+        (report.width, report.height) = (p.width, p.height);
+    }
+    let dir = job.output.parent().expect("output has a folder");
+    std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+    let name = job.output.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = dir.join(format!(".{name}.pc-tmp"));
+    let copied = {
+        let _one = crate::source::one_at_a_time(video);
+        std::fs::copy(video, &tmp).map(drop).map_err(|e| Error::io(&tmp, e))
+    };
+    let done = copied
+        .and_then(|()| std::fs::rename(&tmp, &job.output).map_err(|e| Error::io(&tmp, e)))
+        .and_then(|()| rating::try_carry(&job.output, star));
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Ok(t) = meta.modified() {
+        set_mtime(&job.output, t);
+    }
+    (report.action, report.reason) = ("copied", "video");
     report.bytes = std::fs::metadata(&job.output).map_err(|e| Error::io(&job.output, e))?.len();
     Ok(())
 }

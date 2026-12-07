@@ -28,6 +28,7 @@ use crate::palette::{self, Palette};
 use iced::widget::image::Handle;
 use image::RgbaImage;
 use photo_cruiser_core::adjust::{self, Tool};
+use photo_cruiser_core::catalog;
 use photo_cruiser_core::crop::{Aspect, CropTool, MouseKind};
 use photo_cruiser_core::geom::PixelRect;
 use photo_cruiser_core::info::{Field, Histogram};
@@ -436,7 +437,7 @@ pub enum Effect {
     Fullscreen(bool),
     /// Put this text on the clipboard.
     Copy(String),
-    /// Open this URL in the web browser.
+    /// Open this URL or file in its default app (the web browser, the video player).
     Open(String),
 }
 
@@ -540,6 +541,8 @@ pub struct State {
     pub quitting: bool,
     /// A one-line notice for the status line (saving edits left from last time).
     pub notice: Option<String>,
+    /// Videos sent to the video player ([`Action::Play`]), for the dump.
+    played: Vec<PathBuf>,
     /// The open one-slider tool.
     pub tool: Option<ToolPanel>,
     pub preview: Option<Preview>,
@@ -615,6 +618,7 @@ impl State {
             displayed: HashMap::new(),
             quitting: false,
             notice: None,
+            played: Vec::new(),
             tool: None,
             preview: None,
             original: false,
@@ -636,6 +640,15 @@ impl State {
 
     pub fn current_path(&self) -> Option<&Path> {
         Some(&self.folder.as_ref()?.entries.get(self.index)?.path)
+    }
+
+    /// The current entry is a video (played, never edited).
+    pub fn is_video(&self) -> bool {
+        self.current_path().is_some_and(catalog::is_video)
+    }
+
+    pub fn is_video_at(&self, index: usize) -> bool {
+        self.folder.as_ref().and_then(|f| f.entries.get(index)).is_some_and(|e| catalog::is_video(&e.path))
     }
 
     pub fn current_name(&self) -> Option<&str> {
@@ -954,6 +967,10 @@ impl State {
     }
 
     fn act(&mut self, action: &Action) -> Effect {
+        if self.is_video() && edits(action) {
+            self.notice = Some("videos can't be edited".into());
+            return Effect::None;
+        }
         match action {
             Action::Open { path } => {
                 self.leave();
@@ -993,6 +1010,21 @@ impl State {
                     }
                 }
             },
+            Action::Play { index: Some(i) } if *i >= self.len() => {
+                self.error(format!("play {i}: out of range ({} images)", self.len()));
+            }
+            Action::Play { index } => {
+                if let Some(i) = index {
+                    self.select(*i);
+                }
+                let Some(path) = self.current_path().filter(|p| catalog::is_video(p)).map(Path::to_path_buf)
+                else {
+                    return self.error_effect("play: not a video");
+                };
+                self.notice = Some("playing in the video player".into());
+                self.played.push(path.clone());
+                return Effect::Open(path.to_string_lossy().into_owned());
+            }
             Action::ShowGrid => {
                 self.leave();
                 self.view = View::Grid;
@@ -2205,6 +2237,9 @@ impl State {
         if self.rejected() == Some(true) {
             s += " · rejected";
         }
+        if self.is_video() {
+            s += " · video, Enter plays it";
+        }
         if self.original_handle().is_some() {
             s += " · original, without edits";
         }
@@ -2243,6 +2278,8 @@ impl State {
             errors.push(e.clone());
         }
         Dump {
+            video: self.is_video(),
+            played: self.played.iter().map(|p| p.display().to_string()).collect(),
             folder: self.folder.as_ref().map(|f| f.path.display().to_string()),
             count: self.len(),
             index: self.index,
@@ -2326,6 +2363,10 @@ pub struct WindowSize {
 /// The `--dump-state` JSON.
 #[derive(Debug, Serialize)]
 pub struct Dump {
+    /// The current entry is a video.
+    pub video: bool,
+    /// Videos sent to the video player, in order (script mode doesn't start it).
+    pub played: Vec<String>,
     pub folder: Option<String>,
     pub count: usize,
     /// 0-based.
@@ -2414,6 +2455,31 @@ pub struct ToolDump {
     /// The value it opened at (`null` while the photo loads).
     pub opening: Option<f32>,
     pub dragging: bool,
+}
+
+/// Actions that change or show a photo's edits: nothing to do on a video.
+fn edits(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::ToggleCrop
+            | Action::SetCrop(_)
+            | Action::ApplyCrop
+            | Action::OpenTool { .. }
+            | Action::DragAdjust { .. }
+            | Action::SetAdjust { .. }
+            | Action::StepAdjust { .. }
+            | Action::AutoAdjust
+            | Action::NeutralAdjust
+            | Action::RotateRight
+            | Action::RotateLeft
+            | Action::ResetEdits
+            | Action::RemoveEdit { .. }
+            | Action::Revert
+            | Action::Save
+            | Action::Undo
+            | Action::Redo
+            | Action::ShowOriginal { on: true }
+    )
 }
 
 /// `path` for display, with the home directory shortened to `~`.

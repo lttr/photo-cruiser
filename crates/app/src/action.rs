@@ -37,6 +37,14 @@ pub enum Action {
         #[serde(default)]
         index: Option<usize>,
     },
+    /// Play a video in the system's video player: `index` (it becomes the current one), or
+    /// the current one (`Enter` or `Space` on a video, a click on a video in the grid or on
+    /// the photo view's play button). Videos are never edited; edit actions on one only
+    /// say so.
+    Play {
+        #[serde(default)]
+        index: Option<usize>,
+    },
     /// Back to the grid of all photos (`Esc` in the photo view). Leaves crop mode.
     ShowGrid,
     /// Enter/leave crop mode (`C`). Entering shows the whole original with the applied crop

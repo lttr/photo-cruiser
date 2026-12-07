@@ -29,10 +29,15 @@ adjust/: inputs for the adjustment tools:
 
 straighten/: horizon.jpg (a harbour with a house and a pole, turned 3.4° clockwise: the
   Straighten tool should open at −3.4°)
+
+video/ (needs ffmpeg): clip.mp4 (H.264, 160×120, 2 s, FFmpeg's test pattern),
+  portrait.MOV (H.264, 160×120 turned 90°: shows 120×160, 0.5 s, so the poster is its
+  first frame), photo.jpg (a photo among them)
 """
 
 import io
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -284,4 +289,15 @@ frames = [marked(checker(64, 48, 8), "1"), marked(gradient(64, 48), "2")]
 frames[0].save(save / "anim.gif", save_all=True, append_images=frames[1:], duration=100, loop=0)
 marked(gradient(160, 120), "lossless").save(save / "lossless.webp", lossless=True)
 Image.new("I;16", (32, 24), 40000).save(save / "gray16.png")
+video = out / "video"
+video.mkdir(exist_ok=True)
+ff = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi"]
+x264 = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryslow", "-crf", "35", "-map_metadata", "-1"]
+subprocess.run([*ff, "-i", "testsrc=size=160x120:rate=10", "-t", "2", *x264, str(video / "clip.mp4")], check=True)
+tmp = video / "portrait.tmp.mov"
+subprocess.run([*ff, "-i", "smptebars=size=160x120:rate=10", "-t", "0.5", *x264, str(tmp)], check=True)
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-display_rotation", "90", "-i", str(tmp), "-c", "copy",
+                str(video / "portrait.MOV")], check=True)
+tmp.unlink()
+marked(gradient(), "photo").save(video / "photo.jpg", quality=85)
 print(f"fixtures written to {out}")

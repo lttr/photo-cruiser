@@ -29,6 +29,11 @@ pub enum Error {
     NameTaken { path: PathBuf },
     #[error("{path}: animated images can't be edited")]
     Animated { path: PathBuf },
+    #[error("{path}: videos can't be edited, only played and exported")]
+    Video { path: PathBuf },
+    /// Videos need the `ffmpeg` and `ffprobe` programs for their poster frame and size.
+    #[error("{path}: showing videos needs ffmpeg, which isn't installed")]
+    NoFfmpeg { path: PathBuf },
     #[error("{path}: 16-bit images can't be saved yet")]
     HighBitDepth { path: PathBuf },
     /// The photo was changed by another program after it was saved; its edits are ignored.
@@ -108,6 +113,8 @@ impl Error {
             | Error::ReadOnly { path }
             | Error::NameTaken { path }
             | Error::Animated { path }
+            | Error::Video { path }
+            | Error::NoFfmpeg { path }
             | Error::HighBitDepth { path }
             | Error::StaleEdits { path }
             | Error::NotEmpty { path } => Some(path),
@@ -128,6 +135,8 @@ impl Error {
             Error::ReadOnly { .. } => "read_only",
             Error::NameTaken { .. } => "name_taken",
             Error::Animated { .. } => "animated",
+            Error::Video { .. } => "video",
+            Error::NoFfmpeg { .. } => "no_ffmpeg",
             Error::HighBitDepth { .. } => "high_bit_depth",
             Error::StaleEdits { .. } => "stale_edits",
             Error::NotEmpty { .. } => "not_empty",

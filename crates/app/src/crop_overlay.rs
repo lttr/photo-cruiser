@@ -45,6 +45,8 @@ pub struct Modes {
     pub original: bool,
     /// The grid shows (not a single photo).
     pub grid: bool,
+    /// The current entry is a video (`Enter` and `Space` play it).
+    pub video: bool,
     /// The photo is zoomed in (`Esc` shows it whole first).
     pub zoomed: bool,
     /// The folder tree shows; it has the keyboard: arrows, `Enter` and `Esc` are its.
@@ -162,6 +164,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Alt+↓  Alt+↑", "Tool: slider down / up in fine steps (also Alt+J, Alt+K)"),
     ("Home  End   g  G", "First / last photo"),
     ("Enter", "Grid: open the photo; crop: apply; tool: done"),
+    ("Enter  Space", "Video: play it in the video player"),
     ("1", "Star on / off: a photo to keep"),
     ("Shift+X", "Reject on / off: the odd photo out, left out when the folder is exported"),
     ("Ctrl+1", "Only the starred photos / all photos"),
@@ -373,6 +376,9 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         Key::Named(Named::ArrowUp) => up.into(),
         Key::Named(Named::Home) => Action::First.into(),
         Key::Named(Named::End) => Action::Last.into(),
+        Key::Named(Named::Enter | Named::Space) if m.video && !m.crop && !m.tool => {
+            Action::Play { index: None }.into()
+        }
         Key::Named(Named::Enter) if m.grid => Action::ShowPhoto { index: None }.into(),
         Key::Named(Named::Enter) if m.crop => Action::ApplyCrop.into(),
         Key::Named(Named::Enter) if m.tool => Action::CloseTool.into(),

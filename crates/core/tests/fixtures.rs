@@ -112,3 +112,54 @@ fn thumbnails() {
     assert_eq!(t.image.dimensions(), (64, 48));
     assert!(thumbnail(&fixtures().join("img12-broken.jpg"), 64).is_err());
 }
+
+#[test]
+fn videos_list_among_photos_and_show_their_poster() {
+    let dir = fixtures().join("video");
+    let f = Folder::open(&dir).unwrap();
+    let names: Vec<_> = f.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["clip.mp4", "photo.jpg", "portrait.MOV"]);
+
+    let p = probe(&dir.join("clip.mp4")).unwrap();
+    assert_eq!((p.format, p.width, p.height), (Format::Video, 160, 120));
+    // Turned 90°: it stands upright, in the probe and the poster alike.
+    let p = probe(&dir.join("portrait.MOV")).unwrap();
+    assert_eq!((p.width, p.height), (120, 160));
+    // 0.5 s long: the poster is its first frame.
+    let d = decode(&dir.join("portrait.MOV")).unwrap();
+    assert_eq!((d.format, d.image.dimensions(), d.source_size()), (Format::Video, (120, 160), (120, 160)));
+    let d = decode(&dir.join("clip.mp4")).unwrap();
+    assert_eq!(d.image.dimensions(), (160, 120));
+
+    assert!(embedded_preview(&dir.join("clip.mp4")).unwrap().is_none());
+    let t = thumbnail(&dir.join("portrait.MOV"), 80).unwrap();
+    assert_eq!((t.image.dimensions(), t.source_size()), ((60, 80), (120, 160)));
+
+    let fields = photo_cruiser_core::info::fields(&dir.join("clip.mp4")).unwrap();
+    let get = |l: &str| fields.iter().find(|f| f.label == l).map(|f| f.value.clone());
+    assert_eq!(get("Length").as_deref(), Some("2.0 s"));
+    assert_eq!(get("Size").as_deref(), Some("160 × 120"));
+    assert!(get("File").unwrap().starts_with("MP4 · H264 · "), "{fields:?}");
+
+    let broken = tempfile::tempdir().unwrap();
+    let fake = broken.path().join("fake.mp4");
+    std::fs::write(&fake, b"not a video").unwrap();
+    assert!(matches!(decode(&fake), Err(Error::Decode { .. })));
+    assert!(matches!(probe(&broken.path().join("gone.mov")), Err(Error::Io { .. })));
+}
+
+#[test]
+fn videos_are_never_edited_but_take_a_star() {
+    use photo_cruiser_core::{EditStack, Op, rating, store};
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path().join("clip.mp4");
+    std::fs::copy(fixtures().join("video/clip.mp4"), &v).unwrap();
+    let turned = EditStack { ops: vec![Op::Rotate { quarters: 1 }], ..EditStack::default() };
+    assert!(matches!(store::store_stack(&v, &turned), Err(Error::Video { .. })));
+    assert!(matches!(store::save(&v, &turned), Err(Error::Video { .. })));
+    let before = std::fs::read(&v).unwrap();
+    assert!(rating::star(&v, true).unwrap());
+    assert_eq!(rating::read(&v).unwrap(), 1);
+    assert!(rating::sidecar(&v).is_file(), "the star goes into clip.mp4.xmp");
+    assert_eq!(std::fs::read(&v).unwrap(), before, "the video itself is untouched");
+}

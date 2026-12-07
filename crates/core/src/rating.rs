@@ -6,7 +6,7 @@
 //! JPEG and WebP keep it in the photo file: only `xmp:Rating` in its XMP packet changes (the
 //! rest of the packet stays, the image data is copied byte for byte, the file keeps its
 //! modification time). No backup: nothing else changes, and setting the star again undoes
-//! it. Other formats get a sidecar next to the photo, `IMG_1234.HEIC.xmp` (darktable's name);
+//! it. Other formats (videos too) get a sidecar next to the photo, `IMG_1234.HEIC.xmp` (darktable's name);
 //! one that exists already is patched the same way.
 //!
 //! Reading: the photo's own packet, else the sidecar, else EXIF `Rating` (Windows writes it).
@@ -33,7 +33,9 @@ pub fn is_rejected(rating: i8) -> bool {
 
 /// The photo's rating (0 if it has none).
 pub fn read(photo: &Path) -> Result<i8> {
-    let embedded = {
+    let embedded = if crate::catalog::is_video(photo) {
+        (None, None)
+    } else {
         let _one = one_at_a_time(photo);
         match crate::decode::read_jpeg_head(photo)? {
             Some(head) => {
@@ -101,6 +103,10 @@ pub fn sidecar(photo: &Path) -> PathBuf {
 
 /// Write the rating where it belongs: into a JPEG or WebP, else into the sidecar.
 fn write(photo: &Path, rating: i8) -> Result<()> {
+    // Not read whole just to find it isn't a JPEG: a video can take gigabytes.
+    if crate::catalog::is_video(photo) {
+        return write_sidecar(photo, rating);
+    }
     let bytes = crate::source::read(photo)?;
     let unreadable = |what: &str| Error::decode(photo, format!("can't add the star: {what}"));
     // A JPEG broken before its frame can't be patched safely: it gets a sidecar, as [`read`] expects.
