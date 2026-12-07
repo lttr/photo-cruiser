@@ -9,6 +9,7 @@ use crate::state::{
     DEFAULT_MAX_SIDE, DEFAULT_TRANSITION, Effect, Loaded, State, decode_job, io_job, original_job,
     rating_job, size_job, thumb_job, tree_job,
 };
+use crate::video_player::Player;
 use crate::{menu, palette, theme, view};
 use iced::widget::operation::AbsoluteOffset;
 use iced::{Subscription, Task, window};
@@ -100,6 +101,8 @@ pub struct App {
     allocation: Option<iced_runtime::image::Allocation>,
     /// Keeps the current photo's original on the GPU, ready to be shown.
     original_allocation: Option<iced_runtime::image::Allocation>,
+    /// Plays [`State::playback`].
+    pub player: Player,
 }
 
 impl App {
@@ -110,6 +113,8 @@ impl App {
         });
         let mut app = App {
             state: State::new(cfg.max_side, cfg.transition),
+            // Script mode runs headless for checks: no sound on the user's desktop.
+            player: Player::new(cfg.script.is_some()),
             script: cfg.script.map(Runner::new),
             resume: std::env::var_os("PC_RESUME_FILE").map(PathBuf::from),
             resumed: None,
@@ -260,8 +265,21 @@ impl App {
                 self.state.crop_mouse(kind, p, tol);
                 Task::none()
             }
+            Message::VideoReady(path, result) => {
+                match self.player.ready(path, result, self.state.playback.as_ref()) {
+                    Some(report) => self.apply(&report),
+                    None => Task::none(),
+                }
+            }
+            Message::VideoFrame => match self.player.progress(self.state.playback.as_ref()) {
+                Some(report) => self.apply(&report),
+                None => Task::none(),
+            },
             Message::Script(event) => script::update(self, event),
         };
+        // Off the video in any way (also without an action: a filter, a reload): stop it.
+        self.state.sync_playback();
+        self.player.sync(self.state.playback.as_ref());
         self.state.sync_histogram();
         self.write_resume();
         self.write_settings();
@@ -313,7 +331,10 @@ impl App {
         if *action == Action::MenuActivate {
             let s = &self.state;
             return match s.menu_focus.filter(|_| s.menu) {
-                Some(i) => self.update(menu::ITEMS[i].message(s)),
+                Some(i) => match menu::items(s).get(i) {
+                    Some(item) => self.update(item.message(s)),
+                    None => Task::none(),
+                },
                 None => Task::none(),
             };
         }
@@ -347,6 +368,7 @@ impl App {
                 }
                 Task::none()
             }
+            Effect::Video(cmd) => self.player.command(cmd),
             Effect::None => Task::none(),
         }
     }
@@ -433,7 +455,7 @@ fn set_fullscreen(on: bool) -> Task<Message> {
 
 /// Decode on a fresh OS thread so neither the UI nor the executor block on it. `None` if
 /// the thread panicked.
-async fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) async fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || tx.send(work()));
     rx.await.ok()

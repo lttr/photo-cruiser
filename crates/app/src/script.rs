@@ -4,7 +4,8 @@
 //!
 //! 1. The window opens normally (boot opens the folder and starts decoding).
 //! 2. Each step is applied once the loader is idle (the photos around the current one
-//!    decoded, no fade running).
+//!    decoded, no fade running) and a video asked to play has its player. Videos play
+//!    without sound here.
 //!    A `quit` step ends the script early (evidence is still written).
 //! 3. Once all steps ran and the loader is idle, the current image is explicitly
 //!    allocated on the GPU (`image::allocate`; big images are otherwise uploaded
@@ -86,7 +87,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         return Task::none();
     }
     match event {
-        Event::Tick if !app.state.is_idle() => after(POLL, Event::Tick),
+        // A video asked to play: wait until it plays (or fails), so the shot shows it.
+        Event::Tick if !app.state.is_idle() || app.state.playback_loading() => after(POLL, Event::Tick),
         Event::Tick if runner.next < runner.cfg.steps.len() => {
             let step = runner.cfg.steps[runner.next].clone();
             runner.next += 1;

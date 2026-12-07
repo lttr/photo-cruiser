@@ -52,6 +52,10 @@ pub enum Message {
     Crop(MouseKind, Point, f32),
     /// The custom aspect field was edited.
     AspectInput(String),
+    /// A video was opened for playing (or couldn't be).
+    VideoReady(PathBuf, Result<crate::video_player::Opened, String>),
+    /// The playing video shows a new frame.
+    VideoFrame,
     /// Script-mode internal steps.
     Script(script::Event),
 }

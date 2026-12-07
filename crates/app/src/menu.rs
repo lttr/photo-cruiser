@@ -10,6 +10,8 @@ pub enum Item {
     OpenFolder,
     /// Grid ↔ photo.
     Switch,
+    /// A video: the system's video player.
+    OpenInPlayer,
     Star,
     Reject,
     StarredOnly,
@@ -28,9 +30,10 @@ pub enum Item {
 }
 
 /// Top to bottom.
-pub const ITEMS: [Item; 17] = [
+pub const ITEMS: [Item; 18] = [
     Item::OpenFolder,
     Item::Switch,
+    Item::OpenInPlayer,
     Item::Crop,
     Item::Save,
     Item::ResetEdits,
@@ -48,12 +51,18 @@ pub const ITEMS: [Item; 17] = [
     Item::About,
 ];
 
+/// The items shown now: "Open in video player" only on a video.
+pub fn items(s: &State) -> Vec<Item> {
+    ITEMS.into_iter().filter(|i| *i != Item::OpenInPlayer || s.is_video()).collect()
+}
+
 impl Item {
     pub fn label(self, s: &State) -> &'static str {
         match self {
             Item::OpenFolder => "Open folder…",
             Item::Switch if s.view == View::Grid => "Open photo",
             Item::Switch => "All photos",
+            Item::OpenInPlayer => "Open in video player",
             Item::Star if s.star() == Some(true) => "Remove star",
             Item::Star => "Star",
             Item::Reject if s.rejected() == Some(true) => "Remove reject",
@@ -90,7 +99,7 @@ impl Item {
             Item::StarredOnly => "Ctrl+1",
             Item::Crop => "C",
             Item::Save => "Ctrl+S",
-            Item::ResetEdits | Item::Revert => "",
+            Item::ResetEdits | Item::Revert | Item::OpenInPlayer => "",
             Item::Fullscreen => "F",
             Item::Names => "N",
             Item::Tree => "Alt+`",
@@ -107,6 +116,7 @@ impl Item {
             Item::OpenFolder => Message::OpenDialog,
             Item::Switch if s.view == View::Grid => Action::ShowPhoto { index: None }.into(),
             Item::Switch => Action::ShowGrid.into(),
+            Item::OpenInPlayer => Action::OpenInPlayer.into(),
             Item::Star => Action::ToggleStar.into(),
             Item::Reject => Action::ToggleReject.into(),
             Item::StarredOnly => Action::ToggleStarredOnly.into(),

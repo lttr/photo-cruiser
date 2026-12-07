@@ -19,7 +19,8 @@ use crate::grid::Layout;
 use crate::message::Message;
 use crate::settings::Settings;
 use crate::state::{
-    Display, Effect, Mode, State, View, decode_job, io_job, original_job, rating_job, size_job, thumb_job,
+    Display, Effect, Mode, State, VideoCmd, View, decode_job, io_job, original_job, rating_job, size_job,
+    thumb_job,
 };
 use iced::futures::channel::mpsc;
 use iced::keyboard::{Key, key::Named};
@@ -2863,14 +2864,19 @@ fn update_videos_play_and_are_never_edited() {
     assert!((0..3).all(|i| s.thumbs.get(i).is_some_and(|t| t.is_ok())), "posters as thumbnails");
     assert!(s.status().contains("video, Enter plays it"), "{}", s.status());
 
-    // A click on a video in the grid plays it at once; the grid stays.
+    // "Open in video player" hands it to the system's player; nothing plays here.
     let clip = dir.join("clip.mp4");
-    assert_eq!(s.apply(&Action::Play { index: Some(0) }), Effect::Open(clip.to_string_lossy().into()));
-    assert_eq!(s.view, View::Grid);
+    assert_eq!(s.apply(&Action::OpenInPlayer), Effect::Open(clip.to_string_lossy().into()));
+    assert_eq!((s.view, &s.playback), (View::Grid, &None));
+    assert_eq!(s.dump(None, None).played, [clip.display().to_string()]);
+
+    // A click on a video in the grid plays it in the photo view.
     let portrait = dir.join("portrait.MOV");
-    assert_eq!(s.apply(&Action::Play { index: Some(2) }), Effect::Open(portrait.to_string_lossy().into()));
-    assert_eq!(s.index, 2);
-    assert_eq!(s.dump(None, None).played, [clip.display().to_string(), portrait.display().to_string()]);
+    assert_eq!(s.apply(&Action::Play { index: Some(2) }), Effect::Video(VideoCmd::Start(portrait.clone())));
+    assert_eq!((s.index, s.view), (2, View::Photo));
+    assert!(s.playback.as_ref().is_some_and(|p| p.path == portrait && p.playing && !p.ready));
+    assert_eq!(s.dump(None, None).played.len(), 1, "the system player isn't involved");
+    s.apply(&Action::VideoFailed { reason: "test".into() });
 
     // Its poster in the photo view, upright.
     s.apply(&Action::ShowPhoto { index: None });
@@ -2894,6 +2900,9 @@ fn update_videos_play_and_are_never_edited() {
     assert!(!dir.join(".photo-cruiser").exists(), "no sidecar for a video");
     let labels: Vec<_> = crate::palette::commands(&s).into_iter().map(|c| c.label).collect();
     assert!(labels.contains(&"Play video".to_string()) && !labels.iter().any(|l| l.starts_with("Crop")));
+    assert!(labels.contains(&"Open in video player".to_string()));
+    let menu: Vec<_> = crate::menu::items(&s).into_iter().map(|i| i.label(&s)).collect();
+    assert!(menu.contains(&"Open in video player"), "{menu:?}");
 
     // The star works (in a sidecar).
     s.apply(&Action::ToggleStar);
@@ -2904,7 +2913,139 @@ fn update_videos_play_and_are_never_edited() {
     s.apply(&Action::Goto { index: 1 });
     assert_eq!(s.apply(&Action::Play { index: None }), Effect::None);
     assert!(s.errors.last().unwrap().contains("not a video"));
+    assert_eq!(s.apply(&Action::OpenInPlayer), Effect::None);
     assert!(!s.status().contains("video"));
+    assert!(!crate::menu::items(&s).contains(&crate::menu::Item::OpenInPlayer), "on a video only");
+}
+
+/// The photo view on `clip.mp4` (index 0 of `fixtures/video`), playing, its player ready.
+fn playing_clip() -> (State, PathBuf) {
+    let dir = fixtures().join("video");
+    let mut s = opened(&dir);
+    settle(&mut s);
+    let clip = dir.join("clip.mp4");
+    assert_eq!(s.apply(&Action::Play { index: None }), Effect::Video(VideoCmd::Start(clip.clone())));
+    assert_eq!(s.view, View::Photo);
+    assert!(s.playback_loading());
+    assert!(s.status().contains("video, starting"), "{}", s.status());
+    // The player's first report: it has the video.
+    assert_eq!(s.apply(&Action::VideoProgress { position: 0.0, duration: 2.0 }), Effect::None);
+    assert!(!s.playback_loading());
+    (s, clip)
+}
+
+#[test]
+fn update_video_plays_pauses_seeks_and_mutes() {
+    let (mut s, clip) = playing_clip();
+    // Reports round to 0.1 s and leave the menu open.
+    s.apply(&Action::ToggleMenu);
+    s.apply(&Action::VideoProgress { position: 1.234, duration: 2.0 });
+    assert!(s.menu, "a report doesn't close the menu");
+    s.apply(&Action::CloseMenu);
+    let p = s.playback.clone().unwrap();
+    assert_eq!(
+        (p.path, p.playing, p.position, p.duration, p.muted, p.ended),
+        (clip, true, 1.2, 2.0, false, false)
+    );
+    assert!(s.status().ends_with("video, playing 1.2 s / 2.0 s"), "{}", s.status());
+
+    assert_eq!(s.apply(&Action::TogglePause), Effect::Video(VideoCmd::Pause(true)));
+    assert!(s.status().ends_with("video, paused"), "{}", s.status());
+    assert_eq!(s.apply(&Action::TogglePause), Effect::Video(VideoCmd::Pause(false)));
+    assert!(s.playback.as_ref().unwrap().playing);
+
+    // Seeks stay within the video.
+    assert_eq!(s.apply(&Action::Seek { by: 5.0 }), Effect::Video(VideoCmd::SeekTo(2.0)));
+    assert_eq!(s.apply(&Action::Seek { by: -5.0 }), Effect::Video(VideoCmd::SeekTo(0.0)));
+    assert_eq!(s.apply(&Action::SeekTo { at: 0.75 }), Effect::Video(VideoCmd::SeekTo(0.8)));
+    assert_eq!(s.playback.as_ref().unwrap().position, 0.8);
+
+    assert_eq!(s.apply(&Action::ToggleMute), Effect::Video(VideoCmd::Mute(true)));
+    assert!(s.status().contains(", muted"), "{}", s.status());
+    assert_eq!(s.apply(&Action::ToggleMute), Effect::Video(VideoCmd::Mute(false)));
+
+    // Not zoomed while it plays.
+    s.apply(&Action::ZoomIn);
+    assert!(s.zoom.is_fit());
+
+    // Play again: from the start, same player.
+    assert_eq!(s.apply(&Action::Play { index: None }), Effect::Video(VideoCmd::Restart));
+    assert_eq!(s.playback.as_ref().unwrap().position, 0.0);
+    let dump = serde_json::to_value(s.dump(None, None)).unwrap();
+    assert_eq!(dump["playback"]["playing"], true);
+    assert!(dump["playback"]["path"].as_str().unwrap().ends_with("clip.mp4"));
+}
+
+#[test]
+fn update_video_ends_on_its_last_frame_and_plays_again() {
+    let (mut s, _) = playing_clip();
+    s.apply(&Action::VideoEnded);
+    let p = s.playback.clone().unwrap();
+    assert!(p.ended && !p.playing && p.position == 2.0, "{p:?}");
+    assert!(s.status().contains("video, ended"), "{}", s.status());
+    // Space (pause) on an ended video plays it again, as Enter does.
+    assert_eq!(s.apply(&Action::TogglePause), Effect::Video(VideoCmd::Restart));
+    assert!(s.playback.as_ref().is_some_and(|p| p.playing && !p.ended));
+    // Ended, a seek plays on from there.
+    s.apply(&Action::VideoEnded);
+    assert_eq!(s.apply(&Action::SeekTo { at: 1.0 }), Effect::Video(VideoCmd::SeekTo(1.0)));
+    assert!(s.playback.as_ref().is_some_and(|p| p.playing && !p.ended));
+}
+
+#[test]
+fn update_every_way_off_a_video_stops_it() {
+    let leave: [(&str, &[Action]); 6] = [
+        ("next", &[Action::Next]),
+        ("prev", &[Action::Last, Action::Prev]),
+        ("grid", &[Action::ShowGrid]),
+        ("goto", &[Action::Goto { index: 1 }]),
+        ("another folder", &[Action::Open { path: fixtures() }]),
+        ("another video", &[Action::Play { index: Some(2) }]),
+    ];
+    for (what, actions) in leave {
+        let (mut s, _) = playing_clip();
+        let effects: Vec<_> = actions.iter().map(|a| s.apply(a)).collect();
+        let stopped = effects.contains(&Effect::Video(VideoCmd::Stop));
+        match what {
+            "another video" => {
+                let portrait = fixtures().join("video/portrait.MOV");
+                assert_eq!(effects, [Effect::Video(VideoCmd::Start(portrait.clone()))]);
+                assert_eq!(s.playback.as_ref().map(|p| &p.path), Some(&portrait));
+            }
+            _ => assert!(stopped && s.playback.is_none(), "{what}: {effects:?}"),
+        }
+        assert!(!s.status().contains("playing"), "{what}: {}", s.status());
+    }
+    // Panels, full screen and the menu don't leave it.
+    let (mut s, _) = playing_clip();
+    for a in [Action::ToggleInfoPanel, Action::ToggleFullscreen, Action::ToggleMenu, Action::ToggleHelp] {
+        s.apply(&a);
+        assert!(s.playback.is_some(), "{a:?}");
+    }
+}
+
+#[test]
+fn update_video_that_cant_play_keeps_its_poster() {
+    let (mut s, _) = playing_clip();
+    assert_eq!(
+        s.apply(&Action::VideoFailed { reason: "no decoder for hevc".into() }),
+        Effect::Video(VideoCmd::Stop)
+    );
+    assert!(s.playback.is_none() && s.view == View::Photo && s.index == 0);
+    let notice = s.notice.clone().unwrap();
+    assert!(
+        notice.starts_with("can't play here: no decoder for hevc;")
+            && notice.contains("Open in video player")
+    );
+    assert!(s.status().contains("video, Enter plays it"), "{}", s.status());
+    assert!(s.picture().is_some(), "the poster shows");
+    // Nothing opened on its own; the system player is still there.
+    assert!(s.dump(None, None).played.is_empty());
+    assert!(matches!(s.apply(&Action::OpenInPlayer), Effect::Open(_)));
+    // A late report for a video no longer playing changes nothing.
+    s.apply(&Action::VideoProgress { position: 1.0, duration: 2.0 });
+    s.apply(&Action::VideoEnded);
+    assert!(s.playback.is_none());
 }
 
 #[test]
@@ -2925,6 +3066,26 @@ fn enter_and_space_play_a_video() {
         Some(Action::ShowPhoto { index: None })
     );
     assert_eq!(on(Named::Space, Modes::default()), None);
+
+    // Playing: Space pauses, Enter starts over, Shift+arrows seek, M mutes (not Dehaze).
+    let playing = Modes { playing: true, ..video };
+    assert_eq!(on(Named::Space, playing), Some(Action::TogglePause));
+    assert_eq!(on(Named::Enter, playing), play);
+    let with = |key: Key, mods: Modifiers, m: Modes| match key_message(&key, &key, mods, m) {
+        Some(Message::Action(a)) => Some(a),
+        _ => None,
+    };
+    let right = Key::Named(Named::ArrowRight);
+    assert_eq!(with(right.clone(), Modifiers::SHIFT, playing), Some(Action::Seek { by: 5.0 }));
+    assert_eq!(
+        with(Key::Named(Named::ArrowLeft), Modifiers::SHIFT, playing),
+        Some(Action::Seek { by: -5.0 })
+    );
+    assert_eq!(with(right.clone(), Modifiers::empty(), playing), Some(Action::Next), "plain → leaves it");
+    assert_eq!(with(right, Modifiers::SHIFT, video), Some(Action::Next), "not playing: as before");
+    let m = Key::Character("m".into());
+    assert_eq!(with(m.clone(), Modifiers::empty(), playing), Some(Action::ToggleMute));
+    assert_eq!(with(m, Modifiers::empty(), Modes::default()), Some(Action::OpenTool { tool: Tool::Dehaze }));
 }
 
 #[test]
@@ -2950,5 +3111,12 @@ fn play_button_click_plays_the_video() {
         button: Button::Left,
         target: Some(Target::Point(play.center())),
     }));
-    h.until("playing", |h| h.status().contains("playing in the video player"));
+    // In the photo view, in place of the poster (no pipeline in tests: it stays starting).
+    h.until("playing", |h| h.status().contains("video, starting"));
+    assert!(h.bounds("play").is_none(), "no play button while it plays");
+    assert!(h.bounds("video-bar").is_some(), "the progress bar");
+    // Leaving it stops it.
+    h.keys(Key::Named(Named::ArrowRight), 1);
+    h.until("stopped", |h| h.status().starts_with("2 / 3") && !h.status().contains("video"));
+    assert!(h.bounds("video-bar").is_none());
 }

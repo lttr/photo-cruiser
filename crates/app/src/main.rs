@@ -31,6 +31,7 @@ mod state;
 mod tests;
 mod theme;
 mod tree_panel;
+mod video_player;
 mod view;
 mod zoom_image;
 

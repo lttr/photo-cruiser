@@ -38,6 +38,7 @@ use photo_cruiser_core::rating;
 use photo_cruiser_core::source::{self, Priority};
 use photo_cruiser_core::store::{self, PhotoEdits, SaveReport};
 use photo_cruiser_core::tree::{self, Dir, Target, Tree};
+use photo_cruiser_core::video::duration_text;
 use photo_cruiser_core::zoom::{self, Zoom};
 use photo_cruiser_core::{EditStack, Entry, Error, Folder, History, Op, Point, Rect, Size};
 use serde::Serialize;
@@ -428,8 +429,41 @@ struct Underlay {
     geometry: EditStack,
 }
 
+/// A video playing in the photo view ([`Action::Play`]). Plain data: the shell's player
+/// (`video_player.rs`) follows it and reports back with the `Video*` feedback actions.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Playback {
+    pub path: PathBuf,
+    /// Playing, not paused, not ended.
+    pub playing: bool,
+    /// Seconds, rounded to 0.1.
+    pub position: f64,
+    /// Seconds; 0 until the player knows.
+    pub duration: f64,
+    pub muted: bool,
+    /// It played to the end and stays on its last frame.
+    pub ended: bool,
+    /// The player has the video (until then the poster shows).
+    pub ready: bool,
+}
+
+/// What the video player must do ([`Effect::Video`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum VideoCmd {
+    /// Build a player for this video and play it from the start.
+    Start(PathBuf),
+    /// The same video again from the start.
+    Restart,
+    Pause(bool),
+    /// Seconds from the start (a keyframe near it: fast).
+    SeekTo(f64),
+    Mute(bool),
+    /// Free the player.
+    Stop,
+}
+
 /// What the runtime must do after an action, beyond scheduling decodes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     None,
     Quit,
@@ -439,6 +473,7 @@ pub enum Effect {
     Copy(String),
     /// Open this URL or file in its default app (the web browser, the video player).
     Open(String),
+    Video(VideoCmd),
 }
 
 #[derive(Debug)]
@@ -479,7 +514,7 @@ pub struct State {
     pub fullscreen: bool,
     /// The menu (Open folder, Crop, Full screen) is showing.
     pub menu: bool,
-    /// The focused menu item (keyboard or mouse), an index into [`menu::ITEMS`].
+    /// The focused menu item (keyboard or mouse), an index into [`menu::items`].
     pub menu_focus: Option<usize>,
     /// The keyboard shortcuts panel is showing.
     pub help: bool,
@@ -541,8 +576,11 @@ pub struct State {
     pub quitting: bool,
     /// A one-line notice for the status line (saving edits left from last time).
     pub notice: Option<String>,
-    /// Videos sent to the video player ([`Action::Play`]), for the dump.
+    /// Videos sent to the system's video player ([`Action::OpenInPlayer`]), for the dump.
     played: Vec<PathBuf>,
+    /// The video playing in the photo view. Cleared by every way off it
+    /// ([`State::sync_playback`]).
+    pub playback: Option<Playback>,
     /// The open one-slider tool.
     pub tool: Option<ToolPanel>,
     pub preview: Option<Preview>,
@@ -619,6 +657,7 @@ impl State {
             quitting: false,
             notice: None,
             played: Vec::new(),
+            playback: None,
             tool: None,
             preview: None,
             original: false,
@@ -782,6 +821,10 @@ impl State {
     }
 
     pub fn apply(&mut self, action: &Action) -> Effect {
+        // The player's reports: they leave the menu, panels and palette as they are.
+        if let Some(effect) = self.video_feedback(action) {
+            return effect;
+        }
         let was_open = self.menu;
         self.menu = match action {
             Action::ToggleMenu => !self.menu,
@@ -815,7 +858,10 @@ impl State {
         }
         let before = self.zoom_key();
         let from_grid = self.view == View::Grid;
-        let effect = self.act(action);
+        let mut effect = self.act(action);
+        if self.sync_playback() && effect == Effect::None {
+            effect = Effect::Video(VideoCmd::Stop);
+        }
         if matches!(
             action,
             Action::TreeMove { .. }
@@ -1021,10 +1067,50 @@ impl State {
                 else {
                     return self.error_effect("play: not a video");
                 };
+                return self.play(path);
+            }
+            Action::OpenInPlayer => {
+                let Some(path) = self.current_path().filter(|p| catalog::is_video(p)).map(Path::to_path_buf)
+                else {
+                    return self.error_effect("open_in_player: not a video");
+                };
+                // Not both at once.
+                self.playback = None;
                 self.notice = Some("playing in the video player".into());
                 self.played.push(path.clone());
                 return Effect::Open(path.to_string_lossy().into_owned());
             }
+            Action::TogglePause => match &mut self.playback {
+                Some(p) if p.ended => {
+                    let path = p.path.clone();
+                    return self.play(path);
+                }
+                Some(p) => {
+                    p.playing = !p.playing;
+                    return Effect::Video(VideoCmd::Pause(!p.playing));
+                }
+                None => {}
+            },
+            Action::Seek { by } => {
+                if let Some(p) = &self.playback {
+                    return self.seek_to(p.position + by);
+                }
+            }
+            Action::SeekTo { at } => return self.seek_to(*at),
+            Action::ToggleMute => {
+                if let Some(p) = &mut self.playback {
+                    p.muted = !p.muted;
+                    return Effect::Video(VideoCmd::Mute(p.muted));
+                }
+            }
+            Action::VideoProgress { .. } | Action::VideoEnded | Action::VideoFailed { .. } => {}
+            // A playing video isn't zoomed.
+            Action::ZoomIn
+            | Action::ZoomOut
+            | Action::ZoomFit
+            | Action::ZoomActual
+            | Action::SetZoom { .. }
+                if self.playback.is_some() => {}
             Action::ShowGrid => {
                 self.leave();
                 self.view = View::Grid;
@@ -1289,9 +1375,9 @@ impl State {
                 // Rows and columns change: keep the current photo in view.
                 self.reveal();
             }
-            Action::MenuFocus { index } => self.menu_focus = Some((*index).min(menu::ITEMS.len() - 1)),
+            Action::MenuFocus { index } => self.menu_focus = Some((*index).min(menu::items(self).len() - 1)),
             Action::MenuNext | Action::MenuPrev if self.menu => {
-                let n = menu::ITEMS.len();
+                let n = menu::items(self).len();
                 self.menu_focus = Some(match (self.menu_focus, *action == Action::MenuNext) {
                     (None, true) => 0,
                     (None, false) => n - 1,
@@ -1579,6 +1665,91 @@ impl State {
     /// The image area's top image (script mode puts it on the GPU before the shot).
     pub fn image_handle(&self) -> Option<&Handle> {
         self.original_handle().or(self.main_handle())
+    }
+
+    /// Play the current video in the photo view, from the start (again, if it plays).
+    fn play(&mut self, path: PathBuf) -> Effect {
+        (self.view, self.mode, self.tree_focus) = (View::Photo, Mode::Browse, false);
+        self.crop.clear();
+        self.close_tool();
+        self.zoom = Zoom::FIT;
+        self.notice = None;
+        if let Some(p) = self.playback.as_mut().filter(|p| p.path == path && p.ready) {
+            (p.playing, p.ended, p.position) = (true, false, 0.0);
+            return Effect::Video(VideoCmd::Restart);
+        }
+        self.playback = Some(Playback {
+            path: path.clone(),
+            playing: true,
+            position: 0.0,
+            duration: 0.0,
+            muted: false,
+            ended: false,
+            ready: false,
+        });
+        Effect::Video(VideoCmd::Start(path))
+    }
+
+    /// Jump to `at` seconds (kept within the video); an ended video plays on from there.
+    fn seek_to(&mut self, at: f64) -> Effect {
+        let Some(p) = self.playback.as_mut().filter(|p| p.ready) else { return Effect::None };
+        let end = if p.duration > 0.0 { p.duration } else { f64::INFINITY };
+        let at = round_tenth(at.clamp(0.0, end));
+        if p.ended {
+            (p.ended, p.playing) = (false, true);
+        }
+        p.position = at;
+        Effect::Video(VideoCmd::SeekTo(at))
+    }
+
+    /// The player's reports ([`Action::VideoProgress`], …); `None` for any other action.
+    fn video_feedback(&mut self, action: &Action) -> Option<Effect> {
+        match action {
+            Action::VideoProgress { position, duration } => {
+                if let Some(p) = &mut self.playback {
+                    p.ready = true;
+                    p.position = round_tenth(*position);
+                    if *duration > 0.0 {
+                        p.duration = round_tenth(*duration);
+                    }
+                }
+            }
+            Action::VideoEnded => {
+                if let Some(p) = &mut self.playback {
+                    (p.playing, p.ended) = (false, true);
+                    p.position = p.position.max(p.duration);
+                }
+            }
+            Action::VideoFailed { reason } => {
+                // The poster stays; nothing opens on its own.
+                let p = self.playback.take()?;
+                eprintln!("photo-cruiser: can't play {}: {reason}", p.path.display());
+                self.notice = Some(format!(
+                    "can't play here: {reason}; \"Open in video player\" in the menu plays it there"
+                ));
+                return Some(Effect::Video(VideoCmd::Stop));
+            }
+            _ => return None,
+        }
+        Some(Effect::None)
+    }
+
+    /// Stop the video when it is no longer the one shown: another photo, the grid, another
+    /// folder. Every way off it ends here, so none can leave it playing. Returns whether it
+    /// stopped.
+    pub fn sync_playback(&mut self) -> bool {
+        let shown = self.view == View::Photo
+            && self.playback.as_ref().is_some_and(|p| self.current_path() == Some(p.path.as_path()));
+        let stop = self.playback.is_some() && !shown;
+        if stop {
+            self.playback = None;
+        }
+        stop
+    }
+
+    /// The video asked to play has no player yet (script mode waits for it).
+    pub fn playback_loading(&self) -> bool {
+        self.playback.as_ref().is_some_and(|p| !p.ready)
     }
 
     /// Leaving the current photo: a draft crop is applied (crop mode stays on, for the
@@ -2237,8 +2408,22 @@ impl State {
         if self.rejected() == Some(true) {
             s += " · rejected";
         }
-        if self.is_video() {
-            s += " · video, Enter plays it";
+        match &self.playback {
+            Some(p) if !p.ready => s += " · video, starting…",
+            Some(p) if p.ended => s += " · video, ended, Enter plays it again",
+            Some(p) if p.playing => {
+                s += &format!(
+                    " · video, playing {} / {}",
+                    duration_text(p.position),
+                    duration_text(p.duration)
+                );
+            }
+            Some(_) => s += " · video, paused",
+            None if self.is_video() => s += " · video, Enter plays it",
+            None => {}
+        }
+        if self.playback.as_ref().is_some_and(|p| p.muted) {
+            s += ", muted";
         }
         if self.original_handle().is_some() {
             s += " · original, without edits";
@@ -2280,6 +2465,7 @@ impl State {
         Dump {
             video: self.is_video(),
             played: self.played.iter().map(|p| p.display().to_string()).collect(),
+            playback: self.playback.clone(),
             folder: self.folder.as_ref().map(|f| f.path.display().to_string()),
             count: self.len(),
             index: self.index,
@@ -2367,6 +2553,8 @@ pub struct Dump {
     pub video: bool,
     /// Videos sent to the video player, in order (script mode doesn't start it).
     pub played: Vec<String>,
+    /// The video playing in the photo view.
+    pub playback: Option<Playback>,
     pub folder: Option<String>,
     pub count: usize,
     /// 0-based.
@@ -2480,6 +2668,11 @@ fn edits(action: &Action) -> bool {
             | Action::Redo
             | Action::ShowOriginal { on: true }
     )
+}
+
+/// To 0.1 (a video's position: the dump doesn't churn with every frame).
+fn round_tenth(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
 }
 
 /// `path` for display, with the home directory shortened to `~`.

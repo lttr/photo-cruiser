@@ -37,13 +37,42 @@ pub enum Action {
         #[serde(default)]
         index: Option<usize>,
     },
-    /// Play a video in the system's video player: `index` (it becomes the current one), or
-    /// the current one (`Enter` or `Space` on a video, a click on a video in the grid or on
-    /// the photo view's play button). Videos are never edited; edit actions on one only
-    /// say so.
+    /// Play a video in the photo view, in place of its poster, from the start: `index` (it
+    /// becomes the current one), or the current one (`Enter` or `Space` on a video, a click
+    /// on a video in the grid or on the photo view's play button). Playing already: from
+    /// the start again. Every way off it stops it. Videos are never edited; edit actions on
+    /// one only say so.
     Play {
         #[serde(default)]
         index: Option<usize>,
+    },
+    /// Pause / resume the playing video (`Space`, a click on it). Ended: play it again.
+    TogglePause,
+    /// Move the playing video `by` seconds, negative: back (`Shift+→`, `Shift+←`: 5 s). Jumps
+    /// to a keyframe near it (fast, not exact).
+    Seek {
+        by: f64,
+    },
+    /// Move the playing video to `at` seconds from its start (a click on its progress bar).
+    SeekTo {
+        at: f64,
+    },
+    /// Sound off / on for the playing video (`M`). Each video starts with sound.
+    ToggleMute,
+    /// Play the current video in the system's video player (palette, menu).
+    OpenInPlayer,
+    /// The video player's reports, not for scripts: where it is (`position`, `duration` in
+    /// seconds; the first one says it has the video), …
+    VideoProgress {
+        position: f64,
+        #[serde(default)]
+        duration: f64,
+    },
+    /// … that it played to the end, …
+    VideoEnded,
+    /// … or that it can't play it. The poster stays, with a notice.
+    VideoFailed {
+        reason: String,
     },
     /// Back to the grid of all photos (`Esc` in the photo view). Leaves crop mode.
     ShowGrid,
@@ -301,7 +330,10 @@ mod tests {
                 {"action":"toggle_star"},{"action":"toggle_starred_only"},{"action":"toggle_reject"},
                 {"action":"toggle_tree"},{"action":"tree_move","rows":-1},{"action":"tree_first"},{"action":"tree_last"},
                 {"action":"tree_expand"},{"action":"tree_collapse"},{"action":"tree_toggle","index":2},
-                {"action":"tree_open"},{"action":"tree_open","index":1},{"action":"leave_tree"},{"action":"focus_tree"}]"#,
+                {"action":"tree_open"},{"action":"tree_open","index":1},{"action":"leave_tree"},{"action":"focus_tree"},
+                {"action":"toggle_pause"},{"action":"seek","by":-5},{"action":"seek_to","at":2.5},{"action":"toggle_mute"},
+                {"action":"open_in_player"},{"action":"video_progress","position":1.2,"duration":3},{"action":"video_ended"},
+                {"action":"video_failed","reason":"no decoder"}]"#,
         )
         .unwrap();
         assert_eq!(steps[1], Action::Goto { index: 2 });
@@ -346,7 +378,11 @@ mod tests {
             (&Action::TreeOpen { index: None }, &Action::TreeOpen { index: Some(1) })
         );
         assert_eq!(steps[83], Action::FocusTree);
-        assert_eq!(steps.len(), 84);
+        assert_eq!((&steps[84], &steps[85]), (&Action::TogglePause, &Action::Seek { by: -5.0 }));
+        assert_eq!((&steps[86], &steps[88]), (&Action::SeekTo { at: 2.5 }, &Action::OpenInPlayer));
+        assert_eq!(steps[89], Action::VideoProgress { position: 1.2, duration: 3.0 });
+        assert_eq!(steps[91], Action::VideoFailed { reason: "no decoder".into() });
+        assert_eq!(steps.len(), 92);
         let json = serde_json::to_string(&Action::SetCrop(Rect::new(1.0, 2.0, 3.0, 4.0))).unwrap();
         assert_eq!(json, r#"{"action":"set_crop","x":1.0,"y":2.0,"w":3.0,"h":4.0}"#);
         assert!(parse_script(r#"[{"action":"jump"}]"#).is_err());

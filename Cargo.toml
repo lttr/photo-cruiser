@@ -26,6 +26,12 @@ iced_test = "0.14"
 # Only for `image::allocate` (iced re-exports it only with its `image` feature, which pulls all codecs).
 iced_runtime = "0.14"
 rfd = "0.17"
+# In-app video playback (GStreamer). The app only; core and cli stay free of it.
+iced_video_player = "0.6"
+# The versions iced_video_player pins: one copy in the tree.
+gstreamer = "0.23"
+gstreamer-app = "0.23"
+url = "2"
 ron = "0.12"
 assert_cmd = "2"
 tempfile = "3"

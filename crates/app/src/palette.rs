@@ -114,7 +114,7 @@ pub fn commands(s: &State) -> Vec<Command> {
         }
         match s.is_video() {
             // A video has no edits; it plays.
-            true => c.push(cmd("Play video", "Enter", Action::Play { index: None })),
+            true => video(s, &mut c),
             false => edits(s, &mut c),
         }
     }
@@ -132,6 +132,24 @@ fn sort_key(label: &str) -> Vec<(String, u64)> {
         key.push((text.to_lowercase(), digits.parse().unwrap_or(0)));
     }
     key
+}
+
+/// The current video: play it, here or in the system's player; while it plays, pause,
+/// seek and mute.
+fn video(s: &State, c: &mut Vec<Command>) {
+    match &s.playback {
+        Some(p) if !p.ended => {
+            c.push(cmd("Play video from the start", "Enter", Action::Play { index: None }));
+            let pause = if p.playing { "Pause video" } else { "Resume video" };
+            c.push(cmd(pause, "Space", Action::TogglePause));
+            let mute = if p.muted { "Sound on" } else { "Sound off (mute)" };
+            c.push(cmd(mute, "M", Action::ToggleMute));
+            c.push(cmd("Video: 5 s forward", "Shift+→", Action::Seek { by: crate::crop_overlay::SEEK }));
+            c.push(cmd("Video: 5 s back", "Shift+←", Action::Seek { by: -crate::crop_overlay::SEEK }));
+        }
+        _ => c.push(cmd("Play video", "Enter", Action::Play { index: None })),
+    }
+    c.push(cmd("Open in video player", "", Action::OpenInPlayer));
 }
 
 /// The current photo's crop and edits.

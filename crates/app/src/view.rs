@@ -13,7 +13,9 @@
 //! slider, its Auto and No change buttons), `original-button` (press and hold: the original),
 //! `edits-panel` (the current photo's edits, right of the image area), `edit-<i>` and
 //! `remove-edit-<i>` (its rows and their remove buttons), `info-panel` and `histogram` (the
-//! current photo's histogram and EXIF fields), `star` (the photo view's star, top right).
+//! current photo's histogram and EXIF fields), `star` (the photo view's star, top right),
+//! `play` (a video's play button), `video-bar` and `video-progress` (the playing video's
+//! bar at the bottom, and its progress bar).
 
 use crate::action::Action;
 use crate::adjust_panel::{Hold, Slider};
@@ -53,6 +55,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
         (Some(f), _) if f.is_empty() => text(format!("No images in {}", tilde(&f.path))).size(20).into(),
         (Some(_), _) if s.view == View::Grid => grid(s),
+        // A video playing: the player, in place of its poster (that shows while it opens).
+        (Some(_), _) if let Some(player) = s.playback.as_ref().and_then(|p| app.player.view(p)) => player,
         (Some(_), Some(Err(e))) => column![
             text(format!("Can't show {}", s.current_name().unwrap_or("this photo"))).size(20),
             text(e.clone()).size(15).color(Color::from_rgb(0.6, 0.6, 0.6)),
@@ -119,6 +123,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             original: s.original,
             grid,
             video: s.is_video(),
+            playing: s.playback.is_some(),
             zoomed: !s.zoom.is_fit(),
             tree_panel: s.tree_panel && !s.fullscreen,
             tree: s.tree_panel && s.tree_focus && !s.fullscreen,
@@ -148,9 +153,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
     };
     // In the grid the overlay goes underneath: it only needs the keys, the cells the mouse.
     let mut layers = if grid { stack![overlay, content] } else { stack![content, overlay] };
-    // A video: a play button over its poster (or over the error, if it has none), above
-    // the overlay so that it gets the click.
-    if !grid && s.is_video() {
+    // A video playing: its progress bar and time at the bottom, above the overlay so that
+    // the bar gets the click.
+    if let Some(p) = s.playback.as_ref().filter(|_| !grid) {
+        layers = layers.push(crate::video_player::bar(p));
+    }
+    // A video not playing: a play button over its poster (or over the error, if it has
+    // none), above the overlay so that it gets the click.
+    if !grid && s.is_video() && s.playback.as_ref().is_none_or(|p| p.ended) {
         let play = button(star::play(96))
             .padding(0)
             .style(|_, _| button::Style::default())
@@ -277,10 +287,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         let item = container(mouse_area(button).on_enter(Action::MenuFocus { index: i }.into()));
         if focused { item.id("menu-focus").into() } else { item.into() }
     };
-    let menu = container(column(menu::ITEMS.into_iter().enumerate().map(|(i, it)| item(i, it))).width(220))
-        .padding(4)
-        .style(theme::menu)
-        .id("menu");
+    let menu =
+        container(column(menu::items(s).into_iter().enumerate().map(|(i, it)| item(i, it))).width(220))
+            .padding(4)
+            .style(theme::menu)
+            .id("menu");
     // A click anywhere outside the menu closes it (and goes no further).
     let layer = container(opaque(menu)).align_right(Fill).align_bottom(Fill).padding([42, 6]);
     stack![main, mouse_area(layer).on_press(Action::CloseMenu.into())].into()

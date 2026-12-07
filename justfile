@@ -110,7 +110,12 @@ verify: check
     # Vignette on the saved, cropped img1.png: opens at -0.5, back to -0.5 after a change,
     # on the cropped frame.
     shot vignette "$photos" '.index == 0 and .edits == [{"op":"crop","x":40,"y":30,"w":200,"h":150},{"op":"adjust","tool":"vignette","value":-0.5}] and .tool.tool == "vignette" and .tool.value == -0.5 and .tool.opening == -0.5 and .preview == true and .dirty == true and .errors == []'
-    echo "verify ok: {{artifacts}}/verify.png {{artifacts}}/verify-grid.png {{artifacts}}/verify-save.png {{artifacts}}/verify-exposure.png {{artifacts}}/verify-levels.png {{artifacts}}/verify-colour.png {{artifacts}}/verify-warmth.png {{artifacts}}/verify-shadows-highlights.png {{artifacts}}/verify-local-contrast.png {{artifacts}}/verify-contrast.png {{artifacts}}/verify-sharpen.png {{artifacts}}/verify-dehaze.png {{artifacts}}/verify-straighten.png {{artifacts}}/verify-original.png {{artifacts}}/verify-vignette.png"
+    # Videos play in the photo view, without sound here: the portrait clip stands upright
+    # (see verify-video.png); a pause holds it; the next photo stops it.
+    shot video "{{fixtures}}/video" '.index == 2 and .view == "photo" and (.playback.path | endswith("portrait.MOV")) and .playback.ready == true and .playback.duration == 0.5 and .errors == []'
+    shot video-pause "{{fixtures}}/video" '.index == 0 and (.playback.path | endswith("clip.mp4")) and .playback.ready == true and .playback.playing == false and .playback.ended == false and (.status | endswith("video, paused")) and .errors == []'
+    shot video-next "{{fixtures}}/video" '.index == 1 and .view == "photo" and .playback == null and .errors == []'
+    echo "verify ok: {{artifacts}}/verify.png {{artifacts}}/verify-video.png {{artifacts}}/verify-grid.png {{artifacts}}/verify-save.png {{artifacts}}/verify-exposure.png {{artifacts}}/verify-levels.png {{artifacts}}/verify-colour.png {{artifacts}}/verify-warmth.png {{artifacts}}/verify-shadows-highlights.png {{artifacts}}/verify-local-contrast.png {{artifacts}}/verify-contrast.png {{artifacts}}/verify-sharpen.png {{artifacts}}/verify-dehaze.png {{artifacts}}/verify-straighten.png {{artifacts}}/verify-original.png {{artifacts}}/verify-vignette.png"
 
 # Release build of the GUI and the CLI (run before `just install`)
 build-release:

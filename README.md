@@ -6,7 +6,7 @@ It's built to be driven by agents as well as people. The CLI can print JSON, and
 
 Supported formats: JPEG, PNG, GIF, WebP, BMP, and AVIF/HEIC/HEIF through the system libheif. EXIF orientation is respected.
 
-Videos (MP4, MOV, MKV, WebM, AVI, M4V, 3GP, MTS/M2TS, MPEG, WMV) show among the photos with a play button and their frame at 1 s as the picture. `Enter`, `Space` or a click plays one in the system's video player. They take a star or reject (in a `.xmp` sidecar) but no edits, and export copies them unchanged under their own names. The picture and size need `ffmpeg` and `ffprobe` on the `PATH`.
+Videos (MP4, MOV, MKV, WebM, AVI, M4V, 3GP, MTS/M2TS, MPEG, WMV) show among the photos with a play button and their frame at 1 s as the picture. `Enter`, `Space` or a click plays one in place of its picture, with sound: `Space` or a click pauses it, `Shift+→`/`Shift+←` jump 5 s, `M` mutes, and leaving it stops it. "Open in video player" (menu, `Ctrl+K`) hands it to the system's player instead. They take a star or reject (in a `.xmp` sidecar) but no edits, and export copies them unchanged under their own names. The picture and size need `ffmpeg` and `ffprobe` on the `PATH`.
 
 ## Principle: fewest steps
 
@@ -20,7 +20,7 @@ Processing photos should take as few steps as possible. Whatever the app can do 
 
 ## Build and run
 
-Requires a Rust toolchain, [just](https://github.com/casey/just), and libheif ≥ 1.17 (`libheif-dev` on Debian/Ubuntu).
+Requires a Rust toolchain, [just](https://github.com/casey/just), libheif ≥ 1.17 (`libheif-dev` on Debian/Ubuntu) and GStreamer (`libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev`). Playing H.264/HEVC videos needs the GStreamer plugins at runtime: `gstreamer1.0-libav` next to the good, bad and ugly sets (the bad set's VA plugin decodes on the GPU).
 
 ```sh
 just run ~/Pictures      # launch the GUI on a folder

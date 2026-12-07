@@ -7,7 +7,6 @@
 
 use crate::action::Action;
 use crate::adjust_panel;
-use crate::menu;
 use crate::message::Message;
 use crate::state::TREE_PAGE;
 use iced::keyboard::key::{Code, Named, Physical};
@@ -47,6 +46,9 @@ pub struct Modes {
     pub grid: bool,
     /// The current entry is a video (`Enter` and `Space` play it).
     pub video: bool,
+    /// It plays in the photo view: `Space` and a click pause it, `Shift+←/→` seek, `M`
+    /// mutes; the mouse doesn't zoom.
+    pub playing: bool,
     /// The photo is zoomed in (`Esc` shows it whole first).
     pub zoomed: bool,
     /// The folder tree shows; it has the keyboard: arrows, `Enter` and `Esc` are its.
@@ -77,7 +79,7 @@ impl Overlay {
 
     /// The mouse zooms: one photo shows, not being cropped.
     fn zoomable(&self) -> bool {
-        !self.modes.crop && !self.modes.grid && self.image.is_some()
+        !self.modes.crop && !self.modes.grid && !self.modes.playing && self.image.is_some()
     }
 
     /// The mouse over the photo outside crop mode: wheel, double-click, drag.
@@ -152,6 +154,9 @@ pub struct OverlayState {
     wheel: Option<(Zoom, Zoom)>,
 }
 
+/// `Shift+→` / `Shift+←` move a playing video this many seconds.
+pub const SEEK: f64 = 5.0;
+
 /// Two presses closer than this in time (and [`EDGE`] in space) are a double-click.
 const DOUBLE: Duration = Duration::from_millis(400);
 /// Touchpad scrolling: this many pixels are one zoom step.
@@ -164,7 +169,9 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Alt+↓  Alt+↑", "Tool: slider down / up in fine steps (also Alt+J, Alt+K)"),
     ("Home  End   g  G", "First / last photo"),
     ("Enter", "Grid: open the photo; crop: apply; tool: done"),
-    ("Enter  Space", "Video: play it in the video player"),
+    ("Enter  Space", "Video: play it (Enter while it plays: from the start)"),
+    ("Space   click", "Video: pause / resume"),
+    ("Shift+→  Shift+←", "Video: 5 s forward / back (a click on the bar: there)"),
     ("1", "Star on / off: a photo to keep"),
     ("Shift+X", "Reject on / off: the odd photo out, left out when the folder is exported"),
     ("Ctrl+1", "Only the starred photos / all photos"),
@@ -182,7 +189,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("B", "Contrast: an S-curve, darker shadows, brighter highlights (opens at 1.2)"),
     ("P", "Sharpen: crisper edges and detail (opens at 0.5)"),
     ("W", "Warmth: white balance, warmer / cooler (opens at auto)"),
-    ("M", "Dehaze: remove haze (opens at 0.2)"),
+    ("M", "Dehaze: remove haze (opens at 0.2); video: sound off / on"),
     ("S", "Colour: more in the shadows, less in the highlights (opens at 1×)"),
     ("V", "Vignette: darker / brighter corners (opens at -0.50)"),
     ("A", "Auto levels, for documents (opens at strength 1; 2: whiter paper)"),
@@ -300,7 +307,8 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
             Key::Named(Named::Tab) if mods.shift() => Some(Action::MenuPrev),
             Key::Named(Named::Tab) => Some(Action::MenuNext),
             Key::Named(Named::Home) => Some(Action::MenuFocus { index: 0 }),
-            Key::Named(Named::End) => Some(Action::MenuFocus { index: menu::ITEMS.len() - 1 }),
+            // The state keeps it to the last item.
+            Key::Named(Named::End) => Some(Action::MenuFocus { index: usize::MAX }),
             Key::Named(Named::Enter | Named::Space) => Some(Action::MenuActivate),
             Key::Character(c) if c == "j" => Some(Action::MenuNext),
             Key::Character(c) if c == "k" => Some(Action::MenuPrev),
@@ -370,6 +378,12 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         }
     }
     Some(match key {
+        Key::Named(Named::ArrowRight | Named::ArrowLeft) if m.playing && mods.shift() && plain => {
+            let by = if *key == Key::Named(Named::ArrowRight) { SEEK } else { -SEEK };
+            Action::Seek { by }.into()
+        }
+        Key::Named(Named::Space) if m.playing => Action::TogglePause.into(),
+        Key::Character(c) if plain && m.playing && c.eq_ignore_ascii_case("m") => Action::ToggleMute.into(),
         Key::Named(Named::ArrowRight) => Action::Next.into(),
         Key::Named(Named::ArrowLeft) => Action::Prev.into(),
         Key::Named(Named::ArrowDown) => down.into(),
@@ -479,6 +493,13 @@ impl canvas::Program<Message> for Overlay {
             }
             Event::Window(iced::window::Event::RedrawRequested(_)) if self.body != Some(bounds.size()) => {
                 return Some(canvas::Action::publish(Message::Body(bounds.size())));
+            }
+            // A click on the playing video pauses / resumes it.
+            Event::Mouse(mouse::Event::ButtonPressed(Button::Left))
+                if self.modes.playing && !self.modes.grid =>
+            {
+                cursor.position_over(bounds)?;
+                return Some(canvas::Action::publish(Action::TogglePause.into()).and_capture());
             }
             _ if self.zoomable() => {
                 state.pressed = false;

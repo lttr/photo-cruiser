@@ -1,5 +1,5 @@
-//! Videos: listed among the photos, shown by a poster frame, played in the system's video
-//! player, exported as a copy. Never edited.
+//! Videos: listed among the photos, shown by a poster frame, played in the app (the
+//! system's video player on request), exported as a copy. Never edited.
 //!
 //! The poster and the size come from the `ffmpeg` and `ffprobe` programs (FFmpeg reads
 //! every common container and codec; linking it would add a large native dependency for
@@ -30,7 +30,13 @@ pub struct Info {
     pub duration: f64,
     /// FFmpeg's name of the video codec (`h264`, `hevc`, `vp9`, …).
     pub codec: String,
+    /// Average frames per second; [`DEFAULT_FPS`] if the container doesn't say. Phones
+    /// record a variable rate, so this is an average (29.2 for a "30 fps" clip).
+    pub fps: f64,
 }
+
+/// Frame rate assumed when `ffprobe` reports none.
+pub const DEFAULT_FPS: f64 = 30.0;
 
 pub fn info(path: &Path) -> Result<Info> {
     let _one = one_at_a_time(path);
@@ -39,7 +45,7 @@ pub fn info(path: &Path) -> Result<Info> {
         Command::new("ffprobe")
             .args(["-v", "error", "-select_streams", "v:0", "-of", "json", "-show_entries"])
             .arg(
-                "stream=width,height,codec_name:stream_side_data=rotation:stream_tags=rotate:format=duration",
+                "stream=width,height,codec_name,avg_frame_rate:stream_side_data=rotation:stream_tags=rotate:format=duration",
             )
             .arg(path),
     )?;
@@ -61,7 +67,15 @@ fn parse_info(json: &[u8]) -> Option<Info> {
     let (width, height) = if quarter % 2 != 0 { (h, w) } else { (w, h) };
     let duration = v.get("format").and_then(|f| f.get("duration")?.as_str()?.parse().ok()).unwrap_or(0.0);
     let codec = s.get("codec_name").and_then(|c| c.as_str()).unwrap_or_default().to_string();
-    Some(Info { width, height, duration, codec })
+    let fps = s.get("avg_frame_rate").and_then(|r| rate(r.as_str()?)).unwrap_or(DEFAULT_FPS);
+    Some(Info { width, height, duration, codec, fps })
+}
+
+/// `30000/1001` → 29.97; `0/0` and nonsense → `None`.
+fn rate(r: &str) -> Option<f64> {
+    let (n, d) = r.split_once('/').unwrap_or((r, "1"));
+    let fps = n.trim().parse::<f64>().ok()? / d.trim().parse::<f64>().ok()?;
+    (fps.is_finite() && fps > 0.0).then_some(fps)
 }
 
 pub fn probe(path: &Path) -> Result<Probe> {
@@ -136,12 +150,19 @@ mod tests {
 
     #[test]
     fn info_turns_the_size_with_the_rotation() {
-        let json = br#"{"streams":[{"codec_name":"h264","width":160,"height":120,
+        let json =
+            br#"{"streams":[{"codec_name":"h264","width":160,"height":120,"avg_frame_rate":"30000/1001",
             "side_data_list":[{"rotation":-90}]}],"format":{"duration":"2.000000"}}"#;
         let i = parse_info(json).unwrap();
         assert_eq!((i.width, i.height, i.duration, i.codec.as_str()), (120, 160, 2.0, "h264"));
+        assert!((i.fps - 29.97).abs() < 0.01);
         let old = br#"{"streams":[{"width":160,"height":120,"tags":{"rotate":"180"}}]}"#;
-        assert_eq!(parse_info(old).map(|i| (i.width, i.height, i.duration)), Some((160, 120, 0.0)));
+        assert_eq!(
+            parse_info(old).map(|i| (i.width, i.height, i.duration, i.fps)),
+            Some((160, 120, 0.0, 30.0))
+        );
+        let vfr = br#"{"streams":[{"width":1,"height":1,"avg_frame_rate":"0/0"}]}"#;
+        assert_eq!(parse_info(vfr).map(|i| i.fps), Some(DEFAULT_FPS));
         assert_eq!(parse_info(br#"{"streams":[]}"#), None);
     }
 
