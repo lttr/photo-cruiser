@@ -465,6 +465,31 @@ impl<P: Program<Message = Message> + 'static> Harness<P> {
         ready
     }
 
+    /// Click the text `name` where it shows, waiting until it does (a scroll to it may
+    /// still be on its way).
+    fn click_text(&mut self, name: &str) {
+        let start = Instant::now();
+        loop {
+            let target = Some(Target::Text(name.into()));
+            let click = Interaction::Mouse(Mouse::Click { button: Button::Left, target });
+            self.emu.run(&self.prog, Instruction::Interact(click));
+            // Done (`Ready`) or not found (`Failed`, then try again).
+            loop {
+                match self.rx.try_recv() {
+                    Ok(emulator::Event::Action(a)) => self.emu.perform(&self.prog, a),
+                    Ok(emulator::Event::Ready) => return,
+                    Ok(emulator::Event::Failed(_)) => break,
+                    Err(_) => {
+                        assert!(start.elapsed() < TIMEOUT, "timeout clicking {name:?}");
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                }
+            }
+            assert!(start.elapsed() < TIMEOUT, "timeout waiting for {name:?} to show");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn until_ready(&mut self) {
         let start = Instant::now();
         while !self.pump() {
@@ -2880,7 +2905,7 @@ fn folder_tree_in_the_window() {
     let (tree, body) = (h.bounds("tree-panel").unwrap(), h.bounds("body").unwrap());
     assert!(tree.x + tree.width <= body.x, "left of the photos");
     // By its text: where it shows, with the tree scrolled to the open folder.
-    h.run(Interaction::Mouse(Mouse::Click { button: Button::Left, target: Some(Target::Text("b".into())) }));
+    h.click_text("b");
     h.until("folder b open", |h| h.status().contains("1 / 2"));
     // The tree has the keyboard: ↑ moves its cursor, the folder stays.
     h.keys(Key::Named(Named::ArrowUp), 1);
