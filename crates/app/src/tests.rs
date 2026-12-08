@@ -772,17 +772,31 @@ fn fullscreen_hides_bars_and_keys() {
     h.keys(Key::Named(Named::F11), 1);
     assert!(h.bounds("menu-button").is_none());
 
-    // Crop in full screen: Esc leaves crop mode first, then full screen.
+    // Crop in full screen: its footer shows; Esc leaves crop mode first, then full screen.
     h.keys(Key::Character("c".into()), 1);
+    assert!(h.bounds("apply").is_some(), "the crop's footer shows in full screen");
     let fit = h.fit((320, 240)); // img2.jpg
     h.drag(Point::new(fit.x, fit.y), Point::new(fit.x + fit.w / 2.0, fit.y + fit.h / 2.0));
     h.keys(Key::Named(Named::F11), 1);
     assert_close(parse_crop(&h.status()), [160.0, 120.0, 0.0, 0.0]);
     h.keys(Key::Named(Named::F11), 1);
     h.keys(Key::Named(Named::Escape), 1);
-    assert!(h.bounds("menu-button").is_none(), "first Esc only leaves crop mode");
+    assert!(h.bounds("menu-button").is_none(), "first Esc only leaves crop mode, and its footer");
     h.keys(Key::Named(Named::Escape), 1);
     assert_eq!(h.status(), "img2.jpg · 2 / 9");
+
+    // Switched on, the panels and a tool's footer stay in full screen.
+    h.keys(Key::Character("f".into()), 1);
+    for a in [Action::ToggleInfoPanel, Action::ToggleEditsPanel, Action::ToggleTree] {
+        h.emu.update(&h.prog, a.into());
+    }
+    h.until("panels", |h| {
+        ["info-panel", "edits-panel", "tree-panel"].iter().all(|id| h.bounds(id).is_some())
+    });
+    assert!(h.bounds("menu-button").is_none(), "no footer without a tool");
+    h.keys(Key::Character("e".into()), 1);
+    h.until("tool footer", |h| h.bounds("tool-slider").is_some() && h.bounds("menu-button").is_some());
+    assert!(h.bounds("body").unwrap().height < SIZE.height, "the footer takes its room");
 }
 
 #[test]

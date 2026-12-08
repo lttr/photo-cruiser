@@ -125,8 +125,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
             video: s.is_video(),
             playing: s.playback.is_some(),
             zoomed: !s.zoom.is_fit(),
-            tree_panel: s.tree_panel && !s.fullscreen,
-            tree: s.tree_panel && s.tree_focus && !s.fullscreen,
+            tree_panel: s.tree_panel,
+            tree: s.tree_panel && s.tree_focus,
         },
         selection: s.crop.selection,
         image: s.picture().map(|p| p.source_size()),
@@ -170,10 +170,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let body_area = container(layers)
         .id("body")
         .style(move |_| container::Style::default().background(bg).color(Color::WHITE));
-    if s.fullscreen {
-        return body_area.into();
-    }
-
     let mut footer = row![text(s.status()).size(13).width(Fill)].align_y(Center);
     if s.mode == Mode::Crop && !grid {
         footer = footer.push(aspects(s));
@@ -212,10 +208,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if s.info_panel {
         body = body.push(info_panel(s));
     }
-    let main = column![
-        body,
-        container(footer).padding(iced::Padding::from([2, 4]).left(12)).width(Fill).style(theme::bar)
-    ];
+    // Full screen keeps what is switched on (the panels) and the footer while it holds a
+    // tool or the crop's controls; otherwise the photo fills the screen.
+    let footer_shown = !s.fullscreen || (!grid && (s.tool.is_some() || s.mode == Mode::Crop));
+    let mut main = column![body];
+    if footer_shown {
+        main = main.push(
+            container(footer).padding(iced::Padding::from([2, 4]).left(12)).width(Fill).style(theme::bar),
+        );
+    }
     if let Some(p) = &s.palette {
         return stack![main, command_palette(s, p)].into();
     }
