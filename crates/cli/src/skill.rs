@@ -77,10 +77,11 @@ fn describe(tool: Tool) -> (&'static str, &'static str) {
         ),
         Tool::LocalContrast => (
             "1.25",
-            "brings out detail, like darktable's local contrast \"detail\" (1 = 100%, no change; \
-             1.33 is darktable's \"clarity\", 2 an HDR look). Edge-aware: texture is boosted, \
-             strong edges get no halo. `clarity` is accepted too. Applied after shadows & \
-             highlights.",
+            "brings out detail, darktable's local contrast (local Laplacian filter) at its \"detail\" \
+             slider (1 = 100%, no change; 1.33 is darktable's \"clarity\", 2 an HDR look). \
+             Detail at every scale gets stronger, fine detail too, so the photo looks sharper; \
+             edges get a smooth ramp, no ringing. `clarity` is accepted too. Applied after \
+             shadows & highlights.",
         ),
         Tool::Contrast => (
             "1.2",

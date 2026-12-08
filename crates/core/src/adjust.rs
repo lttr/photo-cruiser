@@ -37,8 +37,9 @@ pub enum Tool {
     /// equalizer "compress shadows/highlights" ([`crate::tones`]).
     #[serde(alias = "tones")]
     ShadowsHighlights,
-    /// Brings out detail, 1–2 (100–200 %), like darktable's local contrast "detail"
-    /// ([`crate::local_contrast`]). 1 changes nothing.
+    /// Brings out detail at every scale, 1–2 (100–200 %): darktable's local contrast (local
+    /// Laplacian filter) at its "detail" slider ([`crate::local_contrast`]). 1 changes
+    /// nothing.
     #[serde(alias = "clarity")]
     LocalContrast,
     /// An S-curve, 1–2, like darktable's sigmoid contrast ([`crate::contrast`]). 1 changes
