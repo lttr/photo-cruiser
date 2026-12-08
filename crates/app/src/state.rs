@@ -1302,7 +1302,9 @@ impl State {
             Action::TreeCollapse => self.tree.collapse(),
             Action::TreeToggle { index } => self.tree.toggle(*index),
             Action::TreeOpen { index } => {
-                self.tree_focus = true;
+                // A click keeps the keyboard in the tree; Enter hands it to the photos, so
+                // the next Enter shows the current one.
+                self.tree_focus = index.is_some();
                 if let Some(i) = index {
                     self.tree.select(*i);
                 }

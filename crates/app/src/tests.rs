@@ -2773,7 +2773,8 @@ fn update_folder_tree_moves_and_opens_folders() {
     s.apply(&Action::TreeOpen { index: None });
     settle(&mut s);
     assert_eq!(s.folder.as_ref().unwrap().path, root.join("b"));
-    assert_eq!((s.len(), s.view, s.tree_focus), (1, View::Grid, true));
+    assert_eq!((s.len(), s.view, s.tree_focus), (1, View::Grid, false));
+    s.apply(&Action::FocusTree);
     // Into it, then back out to its parent.
     s.apply(&Action::TreeExpand);
     settle(&mut s);
@@ -2886,6 +2887,14 @@ fn folder_tree_in_the_window() {
     h.keys(Key::Named(Named::Escape), 1);
     h.keys(Key::Named(Named::ArrowRight), 1);
     assert!(h.status().contains("2 / 2"), "Esc: the keys are the photos' again; {}", h.status());
+    // Enter on a folder hands the keys to its grid: the next Enter shows the photo.
+    h.emu.update(&h.prog, Action::ShowGrid.into());
+    h.emu.update(&h.prog, Action::FocusTree.into());
+    h.until("tree cursor", |h| h.bounds("tree-cursor").is_some());
+    h.keys(Key::Named(Named::Enter), 1);
+    assert!(h.bounds("tree-cursor").is_none(), "the tree let go of the keys");
+    h.keys(Key::Named(Named::Enter), 1);
+    h.until("the photo", |h| h.bounds("photo").is_some());
 }
 
 #[test]

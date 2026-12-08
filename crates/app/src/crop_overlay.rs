@@ -178,7 +178,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+O", "Open folder"),
     (
         "Alt+`  (Czech: Alt+;)",
-        "Folder tree: ↑ ↓ move, → ← expand / collapse, Enter open, Esc back to the photos",
+        "Folder tree: ↑ ↓ move, → ← expand / collapse, Enter open (the photos get the keys), Esc back to the photos",
     ),
     ("C", "Crop on / off"),
     ("Q", "Straighten: level the horizon, corners cut off (opens at auto)"),
