@@ -83,7 +83,7 @@ enum Cmd {
         /// positive, -45..45, empty corners cut off; opens at the angle that levels the
         /// photo's lines, measured on the whole photo; the crop is a part of the straightened
         /// photo), levels (auto levels strength, 0..2,
-        /// opens at 1), warmth (+ warmer / − cooler, 1 = 100 mired, -2..2, opens at grey-world
+        /// opens at 0.5), warmth (+ warmer / − cooler, 1 = 100 mired, -2..2, opens at grey-world
         /// white balance), dehaze (remove haze, 0..1, opens at 0.2), exposure (EV, -2..2),
         /// shadows_highlights (lift shadows, pull back highlights, 0..1, opens at 0.45),
         /// local_contrast (bring out detail, 1..2 = 100..200%, 1 changes nothing, opens at

@@ -1856,7 +1856,7 @@ fn update_exposure_opens_at_auto_drags_live_and_saves_on_leaving() {
 }
 
 #[test]
-fn update_levels_opens_at_one_on_the_crop() {
+fn update_levels_opens_at_half_on_the_crop() {
     use photo_cruiser_core::{EditStack, Op, Tool};
     let levels = |s: &State| s.stack().adjust(Tool::Levels);
     let mut s = opened(&fixtures().join("adjust")); // document.jpg
@@ -1866,19 +1866,19 @@ fn update_levels_opens_at_one_on_the_crop() {
     s.apply(&Action::SetCrop(page));
     s.apply(&Action::OpenTool { tool: Tool::Levels });
     settle(&mut s);
-    assert_eq!(s.tool.as_ref().unwrap().opening, Some(1.0));
-    assert_eq!((levels(&s), s.dirty(), s.preview.is_some()), (Some(1.0), true, true));
+    assert_eq!(s.tool.as_ref().unwrap().opening, Some(0.5));
+    assert_eq!((levels(&s), s.dirty(), s.preview.is_some()), (Some(0.5), true, true));
     let crop = EditStack::default().with(Op::Crop(page));
     s.apply(&Action::Undo);
     assert_eq!(s.stack(), crop, "opening is one step");
     s.apply(&Action::Redo);
     s.apply(&Action::SetAdjust { value: 2.0 });
     s.apply(&Action::AutoAdjust);
-    assert_eq!(levels(&s), Some(1.0), "auto: strength 1");
+    assert_eq!(levels(&s), Some(0.5), "auto: strength 0.5");
     s.apply(&Action::NeutralAdjust);
     assert_eq!(s.stack(), crop, "no change: strength 0");
     s.apply(&Action::Undo);
-    assert_eq!(levels(&s), Some(1.0));
+    assert_eq!(levels(&s), Some(0.5));
     s.apply(&Action::SetAdjust { value: 0.0 });
     assert_eq!(s.stack(), crop, "strength 0 is no step");
     s.apply(&Action::SetAdjust { value: 1.5 });
@@ -2294,6 +2294,11 @@ fn update_hold_to_see_the_original() {
     // Only cropped: the colours are the original's; nothing to fetch.
     s.apply(&Action::SetCrop(Rect::new(0.0, 0.0, 100.0, 80.0)));
     s.apply(&Action::ApplyCrop);
+    settle(&mut s);
+    s.apply(&Action::ShowOriginal { on: true });
+    settle(&mut s);
+    assert!(s.original_handle().is_none() && s.original_ready().is_none(), "crop only");
+    // Cropped and brightened: the original is fetched ahead, cropped, without the colours.
     s.apply(&Action::OpenTool { tool: Tool::Exposure });
     s.apply(&Action::SetAdjust { value: 1.5 });
     settle(&mut s);
@@ -2308,11 +2313,6 @@ fn update_hold_to_see_the_original() {
     assert_eq!(v["original"], true);
     let iced::widget::image::Handle::Rgba { width, height, .. } = s.original_handle().unwrap() else {
         panic!()
-    settle(&mut s);
-    s.apply(&Action::ShowOriginal { on: true });
-    settle(&mut s);
-    assert!(s.original_handle().is_none() && s.original_ready().is_none(), "crop only");
-    // Cropped and brightened: the original is fetched ahead, cropped, without the colours.
     };
     assert_eq!((*width, *height), (100, 80), "cropped like the photo");
     s.apply(&Action::ShowOriginal { on: false });

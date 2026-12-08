@@ -47,7 +47,7 @@ fn describe(tool: Tool) -> (&'static str, &'static str) {
              measured on the whole photo; 0 if it has no clear level or upright lines.",
         ),
         Tool::Levels => (
-            "1",
+            "0.5",
             "per channel, the darkest and brightest 0.5% become black and white (also fixes colour \
              casts). 0–1 blends from the original to that, 1–2 raises the clipping to 5%.",
         ),

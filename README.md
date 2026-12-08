@@ -37,7 +37,7 @@ Each tool is one slider. It opens at a value picked for the photo (auto exposure
 | C | Crop (R: next aspect ratio, X: portrait / landscape, Enter: apply) | |
 | Shift+R / Shift+L | Turn right / left | |
 | Q | Straighten: level the horizon, empty corners cut off (shows the whole photo while open; the crop is part of the straightened photo) | auto (from the photo's lines) |
-| A | Auto levels: per-channel black and white point, for photos of documents | strength 1 |
+| A | Auto levels: per-channel black and white point, for photos of documents | strength 0.5 |
 | W | Warmth: white balance, warmer / cooler | auto (grey world) |
 | M | Dehaze: remove haze | 0.2 |
 | E | Exposure | auto (average to middle grey) |

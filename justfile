@@ -83,8 +83,8 @@ verify: check
     # Exposure: opens at auto, set by the slider, saved on leaving; reopened, it keeps its value.
     shot exposure "$photos" '.index == 1 and .dirty == false and .edits == [{"op":"adjust","tool":"exposure","value":0.8}] and .tool.value == 0.8 and .tool.opening < 0 and .preview == true and .underlay == false and (.backup | endswith(".photo-cruiser/originals/img2.jpg")) and .errors == []'
     "$pcr" edits "$photos/img2.jpg" | grep -q '^saved: \[{"op":"adjust","tool":"exposure","value":0.8}\]' || { echo "img2.jpg not saved with exposure"; exit 1; }
-    # Auto levels on the page of a document photo: opens at 1, double-click back to 1.
-    shot levels "$photos/adjust" '.edits == [{"op":"crop","x":60,"y":0,"w":260,"h":240},{"op":"adjust","tool":"levels","value":1}] and .tool.tool == "levels" and .tool.value == 1 and .tool.opening == 1 and .preview == true and .dirty == true and .errors == []'
+    # Auto levels on the page of a document photo: opens at 0.5, double-click back to 0.5.
+    shot levels "$photos/adjust" '.edits == [{"op":"crop","x":60,"y":0,"w":260,"h":240},{"op":"adjust","tool":"levels","value":0.5}] and .tool.tool == "levels" and .tool.value == 0.5 and .tool.opening == 0.5 and .preview == true and .dirty == true and .errors == []'
     # Colour on the gradient: opens at 1×, back to 1× after a change.
     shot colour "$photos" '.index == 2 and .edits == [{"op":"adjust","tool":"colour","value":1}] and .tool.tool == "colour" and .tool.value == 1 and .tool.opening == 1 and .preview == true and .dirty == true and .errors == []'
     # Warmth on the warm-cast scene: opens cooler (grey-world auto), back to auto after a change.

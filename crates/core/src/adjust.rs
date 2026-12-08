@@ -163,7 +163,8 @@ impl Tool {
     }
 
     /// The value the tool opens at for `img`: auto exposure brings the average brightness
-    /// to middle grey; levels opens at strength 1 (it measures the image as it applies);
+    /// to middle grey; levels opens at strength 0.5 (it measures the image as it applies; full
+    /// strength overdoes the contrast of snow and other bright scenes);
     /// warmth at grey-world white balance; shadows & highlights at 0.45, darktable's
     /// "medium"; dehaze at 0.2, darktable's default; local contrast at 1.25, darktable's
     /// default detail; contrast at 1.2, near sigmoid's "neutral gray" preset (1.22); colour
@@ -186,7 +187,9 @@ impl Tool {
     /// for those that measure it (Exposure, Warmth, Straighten).
     pub fn fixed_opening(self) -> Option<f32> {
         let v = match self {
-            Tool::Levels | Tool::Colour => 1.0,
+            Tool::Colour => 1.0,
+            // Half: full strength overdoes snow and other bright, low-contrast scenes.
+            Tool::Levels => 0.5,
             Tool::ShadowsHighlights => 0.45,
             Tool::Dehaze => 0.2,
             Tool::LocalContrast => 1.25,
@@ -616,7 +619,7 @@ mod tests {
         Tool::Levels.apply(&mut paper, 2.0);
         assert_eq!(paper.get_pixel(0, 0).0, [200, 190, 140, 255]);
         Tool::Levels.apply(&mut RgbaImage::new(0, 0), 1.0);
-        assert_eq!(Tool::Levels.opening(&paper), 1.0);
+        assert_eq!(Tool::Levels.opening(&paper), 0.5);
     }
 
     #[test]

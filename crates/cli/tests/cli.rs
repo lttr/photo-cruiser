@@ -512,8 +512,12 @@ fn levels_render_and_save() {
     let photo = &p[0];
     let out = dir.path().join("out.png").to_string_lossy().into_owned();
     let page = "60,0,260,240";
-    // No value: strength 1, the paper (top left of the page) turns white.
+    // No value: strength 0.5.
     let v = json_in(&dir, &["render", photo, "--crop", page, "--adjust", "levels", "-o", &out, "--json"], 0);
+    assert_eq!(v["ops"][1], json!({"op": "adjust", "tool": "levels", "value": 0.5}));
+    // Strength 1: the paper (top left of the page) turns white.
+    let v =
+        json_in(&dir, &["render", photo, "--crop", page, "--adjust", "levels=1", "-o", &out, "--json"], 0);
     assert_eq!(v["ops"][1], json!({"op": "adjust", "tool": "levels", "value": 1.0}));
     let pixel = |path: &str| image::open(path).unwrap().into_rgba8().get_pixel(5, 5).0;
     let auto_px = pixel(&out);
