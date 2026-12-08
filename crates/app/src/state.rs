@@ -947,6 +947,18 @@ impl State {
         }
     }
 
+    /// Shows the hidden folder tree on the open folder (the keyboard stays where it is).
+    fn show_tree(&mut self) {
+        self.tree_panel = true;
+        self.tree.refresh();
+        if let Some(f) = self.folder.as_ref().map(|f| f.path.clone()) {
+            self.tree.reveal(&f);
+        }
+        // The scrollable is new (at the top).
+        self.tree_offset = 0.0;
+        self.reveal_tree_cursor(true);
+    }
+
     /// Scroll the folder tree so the cursor's row shows: in the middle if `center` (keys
     /// and jumps; as far as the list's ends allow), else as little as needed (a click).
     fn reveal_tree_cursor(&mut self, center: bool) {
@@ -1270,16 +1282,17 @@ impl State {
             Action::ToggleEditsPanel => self.edits_panel = !self.edits_panel,
             Action::ToggleInfoPanel => self.info_panel = !self.info_panel,
             Action::ToggleTree if self.tree_panel => (self.tree_panel, self.tree_focus) = (false, false),
-            Action::FocusTree => self.tree_focus = self.tree_panel,
-            Action::ToggleTree => {
-                (self.tree_panel, self.tree_focus) = (true, true);
-                self.tree.refresh();
-                if let Some(f) = self.folder.as_ref().map(|f| f.path.clone()) {
-                    self.tree.reveal(&f);
+            Action::ToggleTree => self.show_tree(),
+            Action::FocusTree => {
+                if self.tree_panel {
+                    if let Some(f) = self.folder.as_ref().map(|f| f.path.clone()) {
+                        self.tree.reveal(&f);
+                    }
+                    self.reveal_tree_cursor(true);
+                } else {
+                    self.show_tree();
                 }
-                // The scrollable is new (at the top).
-                self.tree_offset = 0.0;
-                self.reveal_tree_cursor(true);
+                self.tree_focus = true;
             }
             Action::TreeMove { .. }
             | Action::TreeFirst

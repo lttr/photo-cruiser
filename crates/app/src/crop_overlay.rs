@@ -50,8 +50,7 @@ pub struct Modes {
     pub playing: bool,
     /// The photo is zoomed in (`Esc` shows it whole first).
     pub zoomed: bool,
-    /// The folder tree shows; it has the keyboard: arrows, `Enter` and `Esc` are its.
-    pub tree_panel: bool,
+    /// The folder tree has the keyboard: arrows, `Enter` and `Esc` are its.
     pub tree: bool,
 }
 
@@ -177,9 +176,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+K", "Find an action by name"),
     ("Ctrl+O", "Open folder"),
     (
-        "Alt+`  (Czech: Alt+;)",
-        "Folder tree: ↑ ↓ move, → ← expand / collapse, Enter open (the photos get the keys), Esc back to the photos",
+        "Ctrl+E",
+        "Folder tree on the open folder: ↑ ↓ move, → ← expand / collapse, Enter open (the photos get the keys), Esc back to the photos",
     ),
+    ("Alt+`  (Czech: Alt+;)", "Folder tree on / off"),
     ("C", "Crop on / off"),
     ("Q", "Straighten: level the horizon, corners cut off (opens at auto)"),
     ("E", "Exposure (opens at auto)"),
@@ -227,7 +227,7 @@ pub fn physical_message(physical: &Physical, mods: keyboard::Modifiers, m: Modes
         Physical::Code(Code::Digit1) => Some(if m.palette || m.input { None } else { one_key(mods, m) }),
         // Left of `1`: `` ` `` on a US layout, `;` on a Czech one.
         Physical::Code(Code::Backquote) if tree_key(mods) => {
-            Some((!m.palette && !m.input).then(|| tree_toggle(m).into()))
+            Some((!m.palette && !m.input).then(|| Action::ToggleTree.into()))
         }
         _ => None,
     }
@@ -236,11 +236,6 @@ pub fn physical_message(physical: &Physical, mods: keyboard::Modifiers, m: Modes
 /// `Alt` and nothing else: with the key left of `1`, the folder tree.
 fn tree_key(mods: keyboard::Modifiers) -> bool {
     mods.alt() && !mods.control() && !mods.shift() && !mods.logo()
-}
-
-/// `` Alt+` ``: show / hide the tree; shown, but the photos have the keyboard: give it the tree.
-fn tree_toggle(m: Modes) -> Action {
-    if m.tree_panel && !m.tree { Action::FocusTree } else { Action::ToggleTree }
 }
 
 /// The folder tree's keys, while it has the keyboard.
@@ -327,7 +322,7 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
     if let (true, Key::Character(c)) = (tree_key(mods), modified)
         && (c == "`" || c == ";")
     {
-        return Some(tree_toggle(m).into());
+        return Some(Action::ToggleTree.into());
     }
     // A tool open: up / down move its slider instead of the photo, Alt in fine steps.
     // (Not Ctrl: Ctrl+K is the palette.)
@@ -410,6 +405,7 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         Key::Named(Named::F1) => Action::ToggleHelp.into(),
         Key::Character(c) if mods.control() && c.eq_ignore_ascii_case("k") => Action::TogglePalette.into(),
         Key::Character(c) if mods.control() && c.eq_ignore_ascii_case("o") => Message::OpenDialog,
+        Key::Character(c) if mods.control() && c.eq_ignore_ascii_case("e") => Action::FocusTree.into(),
         Key::Character(c) if mods.control() && c.eq_ignore_ascii_case("s") => Action::Save.into(),
         Key::Character(c) if mods.control() && mods.shift() && c.eq_ignore_ascii_case("z") => {
             Action::Redo.into()

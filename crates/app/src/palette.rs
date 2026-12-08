@@ -65,6 +65,7 @@ pub fn commands(s: &State) -> Vec<Command> {
         cmd(if s.edits_panel { "Hide edits" } else { "Show edits" }, "Shift+E", Action::ToggleEditsPanel),
         cmd(if s.info_panel { "Hide info" } else { "Show info" }, "I", Action::ToggleInfoPanel),
         cmd(if s.tree_panel { "Hide folders" } else { "Show folders" }, "Alt+`", Action::ToggleTree),
+        cmd("Show the open folder in the folder tree", "Ctrl+E", Action::FocusTree),
         match s.fullscreen {
             true => cmd("Leave full screen", "F", Action::ExitFullscreen),
             false => cmd("Full screen", "F", Action::ToggleFullscreen),

@@ -1,4 +1,4 @@
-//! Layout: the folder tree (`` Alt+` ``, [`crate::tree_panel`]), the image area (the grid
+//! Layout: the folder tree (`` Alt+` ``, `Ctrl+E`, [`crate::tree_panel`]), the image area (the grid
 //! of thumbnails, or one image with the crop overlay stacked over it), the info (`I`) and edits (`Shift+E`) panels right of it, then a footer with the status line and the menu button. The menu
 //! opens upwards from the button, over the image. Full screen shows only the image area.
 //! Widget ids used by tests: `photo` (the current photo, sharp), `preview` (its embedded
@@ -124,7 +124,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
             video: s.is_video(),
             playing: s.playback.is_some(),
             zoomed: !s.zoom.is_fit(),
-            tree_panel: s.tree_panel,
             tree: s.tree_panel && s.tree_focus,
         },
         selection: s.crop.selection,

@@ -182,11 +182,12 @@ pub enum Action {
     /// Show/hide the info panel on the right: a lightness histogram of what shows and the
     /// photo's main EXIF fields (`I`, menu). Closed at every start.
     ToggleInfoPanel,
-    /// Show the folder tree on the left, with the keyboard, or hide it (`` Alt+` ``: the key
-    /// left of `1`, `Alt+;` on a Czech layout; menu). It shows the open folder. Hidden at
-    /// every start.
+    /// Show the folder tree on the left, or hide it (`` Alt+` ``: the key left of `1`,
+    /// `Alt+;` on a Czech layout; menu). It shows the open folder; the keyboard stays with
+    /// the photos. Hidden at every start.
     ToggleTree,
-    /// Give the shown folder tree the keyboard (`` Alt+` `` while the photos have it).
+    /// The open folder in the folder tree, with the keyboard (`Ctrl+E`): shows the tree if
+    /// it is hidden and puts its cursor on the open folder.
     FocusTree,
     /// The tree's cursor `rows` down (negative: up) (`↓`/`↑`, `j`/`k`, `PgDn`/`PgUp`).
     TreeMove {

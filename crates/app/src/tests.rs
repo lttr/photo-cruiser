@@ -2775,8 +2775,10 @@ fn update_folder_tree_moves_and_opens_folders() {
     assert_eq!(s.errors.len(), 1, "hidden: rejected");
     s.apply(&Action::ToggleTree);
     settle(&mut s);
-    assert!(s.tree_panel && s.tree_focus);
+    assert!(s.tree_panel && !s.tree_focus, "Alt+` only shows it");
     assert_eq!(s.tree.cursor(), Some(root.join("a").as_path()), "on the open folder");
+    s.apply(&Action::FocusTree);
+    assert!(s.tree_panel && s.tree_focus);
     let rows = s.tree.rows();
     let at = s.tree.cursor_row(&rows).unwrap();
     assert_eq!(rows[at - 1].path, root, "its parent expanded above it");
@@ -2828,6 +2830,20 @@ fn update_folder_tree_moves_and_opens_folders() {
     s.apply(&Action::ToggleTree);
     settle(&mut s);
     assert_eq!(s.tree.cursor(), Some(root.join("a").as_path()));
+    assert!(!s.tree_focus);
+    // Ctrl+E: the cursor back on the open folder, with the keyboard.
+    s.apply(&Action::FocusTree);
+    s.apply(&Action::TreeMove { rows: 1 });
+    s.apply(&Action::LeaveTree);
+    s.apply(&Action::FocusTree);
+    assert_eq!(s.tree.cursor(), Some(root.join("a").as_path()));
+    assert!(s.tree_focus);
+    // Hidden: Ctrl+E shows it too.
+    s.apply(&Action::ToggleTree);
+    s.apply(&Action::FocusTree);
+    settle(&mut s);
+    assert!(s.tree_panel && s.tree_focus);
+    assert_eq!(s.tree.cursor(), Some(root.join("a").as_path()));
     let dump = s.dump(None, None);
     assert!(dump.tree && dump.tree_focus);
     assert!(dump.tree_rows.iter().any(|r| r.trim() == "b"), "{:?}", dump.tree_rows);
@@ -2845,11 +2861,9 @@ fn folder_tree_keys() {
     // By position: left of `1` (`;` on a Czech layout), with Alt only.
     let key = Physical::Code(Code::Backquote);
     let photo = Modes::default();
-    let shown = Modes { tree_panel: true, ..photo };
-    let focused = Modes { tree: true, ..shown };
+    let focused = Modes { tree: true, ..photo };
     let at = |mods, m| physical_message(&key, mods, m).map(act);
     assert_eq!(at(Modifiers::ALT, photo), Some(Some(Action::ToggleTree)));
-    assert_eq!(at(Modifiers::ALT, shown), Some(Some(Action::FocusTree)));
     assert_eq!(at(Modifiers::ALT, focused), Some(Some(Action::ToggleTree)));
     assert_eq!(at(Modifiers::ALT, Modes { palette: true, ..photo }), Some(None));
     assert_eq!(at(Modifiers::empty(), photo), None);
@@ -2859,6 +2873,10 @@ fn folder_tree_keys() {
         |c: &str, mods, m| act(key_message(&Key::Character(c.into()), &Key::Character(c.into()), mods, m));
     assert_eq!(typed(";", Modifiers::ALT, photo), Some(Action::ToggleTree));
     assert_eq!(typed("`", Modifiers::ALT, photo), Some(Action::ToggleTree));
+    // Ctrl+E: the open folder in the tree, with the keyboard, from anywhere.
+    for m in [photo, focused] {
+        assert_eq!(typed("e", Modifiers::CTRL, m), Some(Action::FocusTree));
+    }
     // The tree's keys while it has the keyboard; the photos' otherwise.
     let named = |n, m| act(key_message(&Key::Named(n), &Key::Named(n), Modifiers::empty(), m));
     assert_eq!(named(Named::ArrowDown, focused), Some(Action::TreeMove { rows: 1 }));
@@ -2868,13 +2886,13 @@ fn folder_tree_keys() {
     assert_eq!(named(Named::Enter, focused), Some(Action::TreeOpen { index: None }));
     assert_eq!(named(Named::Escape, focused), Some(Action::LeaveTree));
     assert_eq!(named(Named::Escape, Modes { help: true, ..focused }), Some(Action::ToggleHelp));
-    assert_eq!(named(Named::ArrowRight, shown), Some(Action::Next));
+    assert_eq!(named(Named::ArrowRight, photo), Some(Action::Next));
     assert_eq!(typed("G", Modifiers::SHIFT, focused), Some(Action::TreeLast));
     assert_eq!(typed("k", Modifiers::empty(), focused), Some(Action::TreeMove { rows: -1 }));
     assert_eq!(typed("1", Modifiers::empty(), focused), Some(Action::ToggleStar), "other keys still work");
 }
 
-/// The real window: `` Alt+` `` shows the tree on the open folder; a click on another
+/// The real window: `Ctrl+E` shows the tree on the open folder; a click on another
 /// folder opens it.
 #[test]
 fn folder_tree_in_the_window() {
@@ -2895,7 +2913,10 @@ fn folder_tree_in_the_window() {
     };
     let mut h = Harness::new(app::application(cfg));
     assert!(h.bounds("tree-panel").is_none(), "hidden at start");
-    h.emu.update(&h.prog, Action::ToggleTree.into());
+    h.keys(Key::Character("e".into()), 1);
+    assert!(h.bounds("tree-panel").is_none(), "plain E is Exposure");
+    h.emu.update(&h.prog, Action::CancelTool.into());
+    h.emu.update(&h.prog, Action::FocusTree.into());
     let shows = |h: &mut Harness<_>, name: &str| {
         let pick =
             |c: Candidate<'_>| matches!(c, Candidate::Text { content, .. } if content == name).then_some(());
