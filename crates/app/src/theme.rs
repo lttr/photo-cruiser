@@ -3,7 +3,7 @@
 //! into an `iced::Theme` plus a few style functions. Falls back to built-in dark values
 //! when the files are missing (other desktops / OSes). No live reload.
 
-use iced::widget::{button as btn, container, text};
+use iced::widget::{button as btn, container, scrollable, text};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, theme::Palette};
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -183,6 +183,69 @@ pub fn cell(selected: bool, padded: bool) -> impl Fn(&Theme, btn::Status) -> btn
     }
 }
 
+/// A row of the folder tree: the `open` folder on the accent colour (text in
+/// [`on_accent`]), the `cursor` (while the tree has the keyboard) framed, a tint on hover.
+pub fn tree_row(open: bool, cursor: bool) -> impl Fn(&Theme, btn::Status) -> btn::Style {
+    move |_, status| {
+        let t = get();
+        let (bg, on, accent) = (color(t.background.base), color(t.background.on), color(t.accent.base));
+        let hovered = matches!(status, btn::Status::Hovered | btn::Status::Pressed);
+        let fill = match (open, cursor, hovered) {
+            (true, _, false) => Some(accent),
+            (true, _, true) => Some(color(t.accent.hover)),
+            (false, _, true) => Some(color(t.button.hover)),
+            (false, true, false) => Some(color(t.button.base)),
+            (false, false, false) => None,
+        };
+        let frame = match (open, cursor) {
+            (true, true) => Border { color: on, width: 1.5, radius: 6.into() },
+            (false, true) => Border { color: mix(bg, on, 0.45), width: 1.0, radius: 6.into() },
+            _ => Border::default().rounded(6),
+        };
+        btn::Style {
+            background: fill.map(Background::Color),
+            text_color: if open { on_accent() } else { on },
+            border: frame,
+            ..btn::Style::default()
+        }
+    }
+}
+
+/// Text on the accent colour: dark on a light accent, white on a dark one.
+pub fn on_accent() -> Color {
+    let a = color(get().accent.base);
+    let luma = 0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b;
+    if luma > 0.5 { Color::from_rgb(0.08, 0.08, 0.08) } else { Color::WHITE }
+}
+
+/// A slim scrollbar on no rail, brighter while hovered or dragged (side panels).
+pub fn slim_scroll(_: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let t = get();
+    let (bg, on) = (color(t.background.base), color(t.background.on));
+    let active = match status {
+        scrollable::Status::Hovered { is_vertical_scrollbar_hovered, .. } => is_vertical_scrollbar_hovered,
+        scrollable::Status::Dragged { is_vertical_scrollbar_dragged, .. } => is_vertical_scrollbar_dragged,
+        scrollable::Status::Active { .. } => false,
+    };
+    let rail = scrollable::Rail {
+        background: None,
+        border: Border::default(),
+        scroller: scrollable::Scroller {
+            background: mix(bg, on, if active { 0.45 } else { 0.22 }).into(),
+            border: Border::default().rounded(3),
+        },
+    };
+    let base = scrollable::default(&Theme::Dark, status);
+    scrollable::Style { vertical_rail: rail, horizontal_rail: rail, ..base }
+}
+
+/// The hairline between a side panel and the photos.
+pub fn divider(_: &Theme) -> container::Style {
+    let t = get();
+    let line = mix(color(t.background.base), color(t.background.on), 0.12);
+    container::Style { background: Some(line.into()), ..container::Style::default() }
+}
+
 /// The selection, drawn over an unpadded thumbnail.
 pub fn frame(_: &Theme) -> container::Style {
     let border = Border { color: color(get().accent.base), width: 3.0, radius: 0.into() };
@@ -238,11 +301,6 @@ pub fn icon(_: &Theme) -> container::Style {
 pub fn dim(_: &Theme) -> text::Style {
     let t = get();
     text::Style { color: Some(mix(color(t.background.base), color(t.background.on), 0.55)) }
-}
-
-/// Text in the accent colour (the open folder in the folder tree).
-pub fn accent(_: &Theme) -> text::Style {
-    text::Style { color: Some(color(get().accent.base)) }
 }
 
 fn mix(a: Color, b: Color, t: f32) -> Color {

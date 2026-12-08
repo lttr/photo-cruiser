@@ -318,7 +318,7 @@ fn size_job_now(paths: &[PathBuf]) -> Vec<Option<(u32, u32)>> {
 /// The image area's size before the overlay has reported it (the default window minus
 /// the footer).
 /// Height of a row of the folder tree, and the space above its first row.
-pub const TREE_ROW: f32 = 26.0;
+pub const TREE_ROW: f32 = 30.0;
 pub const TREE_PAD: f32 = 8.0;
 /// Rows `PgUp` / `PgDn` move the tree's cursor.
 pub const TREE_PAGE: i32 = 10;
@@ -882,9 +882,11 @@ impl State {
                 | Action::TreeLast
                 | Action::TreeExpand
                 | Action::TreeCollapse
-                | Action::TreeToggle { .. }
-                | Action::TreeOpen { .. }
+                | Action::TreeOpen { index: None }
         ) {
+            // Keys keep the cursor in the middle; a click leaves the rows under the mouse.
+            self.reveal_tree_cursor(true);
+        } else if matches!(action, Action::TreeToggle { .. } | Action::TreeOpen { index: Some(_) }) {
             self.reveal_tree_cursor(false);
         }
         // Into the photo view from the grid: start from the background, not from the photo
@@ -948,19 +950,20 @@ impl State {
         }
     }
 
-    /// Scroll the folder tree so the cursor's row shows: in the middle if `center` (a
-    /// jump), else as little as needed (a step).
+    /// Scroll the folder tree so the cursor's row shows: in the middle if `center` (keys
+    /// and jumps; as far as the list's ends allow), else as little as needed (a click).
     fn reveal_tree_cursor(&mut self, center: bool) {
         let rows = self.tree.rows();
         let Some(i) = self.tree.cursor_row(&rows) else { return };
         let top = TREE_PAD + i as f32 * TREE_ROW;
         let height = self.body_size().height;
+        let end = (2.0 * TREE_PAD + rows.len() as f32 * TREE_ROW - height).max(0.0);
         let shows =
             top - TREE_PAD >= self.tree_offset && top + TREE_ROW + TREE_PAD <= self.tree_offset + height;
-        let y = if shows {
+        let y = if center {
+            (top + TREE_ROW / 2.0 - height / 2.0).clamp(0.0, end)
+        } else if shows {
             return;
-        } else if center {
-            top + TREE_ROW / 2.0 - height / 2.0
         } else if top - TREE_PAD < self.tree_offset {
             top - TREE_PAD
         } else if top + TREE_ROW + TREE_PAD > self.tree_offset + height {
@@ -968,6 +971,9 @@ impl State {
         } else {
             return;
         };
+        if y == self.tree_offset {
+            return;
+        }
         self.tree_offset = y.max(0.0);
         self.tree_scroll = Some(self.tree_offset);
     }

@@ -2756,8 +2756,20 @@ fn update_folder_tree_moves_and_opens_folders() {
     let at = s.tree.cursor_row(&rows).unwrap();
     assert_eq!(rows[at - 1].path, root, "its parent expanded above it");
     assert_eq!(rows[at + 1].path, root.join("b"));
-    // Down, Enter: that folder opens, the tree keeps the keyboard.
+    // Keys keep the cursor in the middle of the panel, as far as the list's ends allow.
+    let centred = |s: &State| {
+        use crate::state::{TREE_PAD, TREE_ROW};
+        let rows = s.tree.rows();
+        let i = s.tree.cursor_row(&rows).unwrap() as f32;
+        let height = s.body_size().height;
+        let end = (2.0 * TREE_PAD + rows.len() as f32 * TREE_ROW - height).max(0.0);
+        let want = (TREE_PAD + i * TREE_ROW + TREE_ROW / 2.0 - height / 2.0).clamp(0.0, end);
+        (s.tree_offset - want).abs() < 0.5
+    };
+    assert!(centred(&s), "opened on the open folder");
+    // Down, Enter: that folder opens in the grid, which gets the keyboard.
     s.apply(&Action::TreeMove { rows: 1 });
+    assert!(centred(&s), "after a step");
     s.apply(&Action::TreeOpen { index: None });
     settle(&mut s);
     assert_eq!(s.folder.as_ref().unwrap().path, root.join("b"));
@@ -2866,8 +2878,8 @@ fn folder_tree_in_the_window() {
     h.until("the tree on the open folder", |h| h.bounds("tree-cursor").is_some() && shows(h, "b"));
     let (tree, body) = (h.bounds("tree-panel").unwrap(), h.bounds("body").unwrap());
     assert!(tree.x + tree.width <= body.x, "left of the photos");
-    let b = h.text_center("b");
-    h.run(Interaction::Mouse(Mouse::Click { button: Button::Left, target: Some(Target::Point(b)) }));
+    // By its text: where it shows, with the tree scrolled to the open folder.
+    h.run(Interaction::Mouse(Mouse::Click { button: Button::Left, target: Some(Target::Text("b".into())) }));
     h.until("folder b open", |h| h.status().contains("1 / 2"));
     // The tree has the keyboard: ↑ moves its cursor, the folder stays.
     h.keys(Key::Named(Named::ArrowUp), 1);

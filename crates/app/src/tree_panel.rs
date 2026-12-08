@@ -1,7 +1,7 @@
 //! The folder tree on the left (`` Alt+` ``): the rows of [`photo_cruiser_core::tree::Tree`],
 //! indented, each with an arrow to expand / collapse it. A click on a row opens its
-//! folder. The open folder is bold, in the accent colour; the cursor is highlighted while the
-//! tree has the keyboard. Widget ids: `tree-panel`, `tree` (its scrollable), `tree-cursor`
+//! folder. The open folder is bold, on an accent-tinted background; the cursor is framed
+//! while the tree has the keyboard, and keys keep it in the middle of the panel. Widget ids: `tree-panel`, `tree` (its scrollable), `tree-cursor`
 //! (the cursor's row), `tree-row-<i>`.
 
 use crate::action::Action;
@@ -15,9 +15,9 @@ use iced::{Center, Color, Element, Fill, Point, Rectangle, Renderer, Theme};
 use photo_cruiser_core::tree::Kids;
 
 /// Width of the panel.
-const WIDTH: f32 = 250.0;
+const WIDTH: f32 = 300.0;
 /// Indent per level.
-const INDENT: f32 = 14.0;
+const INDENT: f32 = 16.0;
 /// Side of the arrow's button.
 const ARROW: f32 = 18.0;
 
@@ -27,28 +27,32 @@ pub fn view(s: &State) -> Element<'_, Message> {
     let open = s.folder.as_ref().map(|f| f.path.as_path());
     let dim = theme::dim(&Theme::Dark).color.unwrap_or(Color::WHITE);
     let items = rows.into_iter().enumerate().map(|(i, r)| {
+        let is_open = open == Some(r.path.as_path());
         let arrow: Element<_> = match (&r.kids, r.expanded) {
             (Kids::None, _) => space().width(ARROW).into(),
             (Kids::Failed(_), _) => container(text("!").size(12).style(theme::dim)).center_x(ARROW).into(),
-            (_, expanded) => button(canvas_widget(Arrow { expanded, color: dim }).width(8).height(8))
-                .padding((ARROW - 8.0) / 2.0)
-                .style(theme::flat(false))
-                .on_press(Action::TreeToggle { index: i }.into())
-                .into(),
+            (_, expanded) => button(
+                canvas_widget(Arrow { expanded, color: if is_open { theme::on_accent() } else { dim } })
+                    .width(8)
+                    .height(8),
+            )
+            .padding((ARROW - 8.0) / 2.0)
+            .style(theme::flat(false))
+            .on_press(Action::TreeToggle { index: i }.into())
+            .into(),
         };
-        let is_open = open == Some(r.path.as_path());
-        let mut name = text(r.name).size(13).wrapping(text::Wrapping::None);
+        let mut name = text(r.name).size(14).wrapping(text::Wrapping::None);
         name = match &r.kids {
-            _ if is_open => name.style(theme::accent).font(bold()),
+            _ if is_open => name.font(bold()),
             Kids::Failed(_) => name.style(theme::dim),
             _ => name,
         };
         let content = row![space().width(r.depth as f32 * INDENT), arrow, name].spacing(4).align_y(Center);
-        let item = button(container(content).clip(true))
-            .padding([0, 6])
+        let item = button(container(content).height(Fill).align_y(Center).clip(true))
+            .padding([0, 8])
             .width(Fill)
             .height(TREE_ROW)
-            .style(theme::flat(cursor == Some(i)))
+            .style(theme::tree_row(is_open, cursor == Some(i)))
             .on_press(Action::TreeOpen { index: Some(i) }.into());
         let id = if cursor == Some(i) { "tree-cursor".to_string() } else { format!("tree-row-{i}") };
         container(item).id(id).into()
@@ -58,9 +62,16 @@ pub fn view(s: &State) -> Element<'_, Message> {
         Some(_) => column(items).into(),
     };
     // Room on the right for the scrollbar.
-    let list = container(list).padding(iced::Padding::from([TREE_PAD, 6.0]).right(14.0));
-    let content = scrollable(list).id("tree").on_scroll(|v| Message::TreeScrolled(v.absolute_offset().y));
-    container(content.height(Fill)).width(WIDTH).height(Fill).style(theme::bar).id("tree-panel").into()
+    let list = container(list).padding(iced::Padding::from([TREE_PAD, 8.0]).right(14.0));
+    let bar = scrollable::Scrollbar::new().width(6).scroller_width(6).margin(3);
+    let content = scrollable(list)
+        .id("tree")
+        .direction(scrollable::Direction::Vertical(bar))
+        .style(theme::slim_scroll)
+        .on_scroll(|v| Message::TreeScrolled(v.absolute_offset().y));
+    let panel = container(content.height(Fill)).width(WIDTH).height(Fill).style(theme::bar);
+    let divider = container(space()).width(1).height(Fill).style(theme::divider);
+    container(row![panel, divider]).id("tree-panel").into()
 }
 
 fn bold() -> iced::Font {
