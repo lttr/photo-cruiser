@@ -13,6 +13,7 @@
 //! Applying it per pixel is slow, so [`lut`] samples it on a grid of sRGB values, and
 //! [`apply`] interpolates.
 
+use crate::par::par_pixels;
 use image::RgbaImage;
 use std::sync::OnceLock;
 
@@ -277,10 +278,10 @@ fn interpolate(lut: &[[f32; 3]], px: [u8; 3]) -> [u8; 3] {
 /// The Colour tool at `strength` on `img` in place; alpha stays.
 pub fn apply(img: &mut RgbaImage, strength: f32) {
     let lut = lut(strength);
-    for px in img.pixels_mut() {
-        let [r, g, b] = interpolate(&lut, [px.0[0], px.0[1], px.0[2]]);
-        px.0[..3].copy_from_slice(&[r, g, b]);
-    }
+    par_pixels(img, |_, px| {
+        let [r, g, b] = interpolate(&lut, [px[0], px[1], px[2]]);
+        px[..3].copy_from_slice(&[r, g, b]);
+    });
 }
 
 #[cfg(test)]

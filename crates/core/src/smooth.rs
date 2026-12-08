@@ -9,6 +9,8 @@
 //!
 //! Also a plain Gaussian blur ([`gaussian`]), for Sharpen's unsharp mask.
 
+use crate::par::{par_map, par_rows};
+
 /// A single-channel image, row by row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plane {
@@ -87,26 +89,14 @@ pub fn gaussian(p: &Plane, sigma: f32) -> Plane {
     let (w, h, data) = (p.width, p.height, &p.data);
     let r = (kernel.len() / 2) as isize;
     let at = |i: isize, len: usize| i.clamp(0, len as isize - 1) as usize;
-    let mut rows = vec![0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            rows[y * w + x] = kernel
-                .iter()
-                .enumerate()
-                .map(|(j, k)| k * data[y * w + at(x as isize + j as isize - r, w)])
-                .sum();
-        }
-    }
-    let mut out = vec![0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            out[y * w + x] = kernel
-                .iter()
-                .enumerate()
-                .map(|(j, k)| k * rows[at(y as isize + j as isize - r, h) * w + x])
-                .sum();
-        }
-    }
+    let rows = par_map(w, h, |i| {
+        let (x, y) = (i % w, i / w);
+        kernel.iter().enumerate().map(|(j, k)| k * data[y * w + at(x as isize + j as isize - r, w)]).sum()
+    });
+    let out = par_map(w, h, |i| {
+        let (x, y) = (i % w, i / w);
+        kernel.iter().enumerate().map(|(j, k)| k * rows[at(y as isize + j as isize - r, h) * w + x]).sum()
+    });
     Plane::new(w, h, out)
 }
 
@@ -119,7 +109,7 @@ pub fn gaussian(p: &Plane, sigma: f32) -> Plane {
 /// at full size. Edges stay as sharp as `p`'s.
 pub fn guided(p: &Plane, r: usize, eps: f32) -> Plane {
     let (a, b) = guided_fit(p, r, eps);
-    Plane { data: (0..p.data.len()).map(|i| a.data[i] * p.data[i] + b.data[i]).collect(), ..*p }
+    Plane { data: par_map(p.width, p.height, |i| a.data[i] * p.data[i] + b.data[i]), ..*p }
 }
 
 /// The per-pixel linear fit `(a, b)` behind [`guided`], at `p`'s size: the smoothed plane
@@ -143,16 +133,19 @@ pub const FAST_SIDE: usize = 1024;
 /// edges).
 fn shrink(p: &Plane, s: usize) -> Plane {
     let (w, h) = (p.width.div_ceil(s), p.height.div_ceil(s));
-    let mut sum = vec![0f64; w * h];
-    let mut n = vec![0u32; w * h];
-    for (y, row) in p.data.chunks_exact(p.width).enumerate() {
-        let base = (y / s) * w;
-        for (x, v) in row.iter().enumerate() {
-            sum[base + x / s] += f64::from(*v);
-            n[base + x / s] += 1;
+    let mut out = vec![0f32; w * h];
+    par_rows(&mut out, w, |y, row| {
+        let mut sum = vec![0f64; w];
+        let mut n = vec![0u32; w];
+        for src in p.data.chunks_exact(p.width).skip(y * s).take(s) {
+            for (x, v) in src.iter().enumerate() {
+                sum[x / s] += f64::from(*v);
+                n[x / s] += 1;
+            }
         }
-    }
-    Plane::new(w, h, sum.iter().zip(&n).map(|(s, n)| (s / f64::from(*n)) as f32).collect())
+        row.iter_mut().zip(sum.iter().zip(&n)).for_each(|(o, (s, n))| *o = (s / f64::from(*n)) as f32);
+    });
+    Plane::new(w, h, out)
 }
 
 /// `p` grown to `w × h` by bilinear interpolation, block centres to pixel centres.
@@ -169,15 +162,16 @@ fn grow(p: &Plane, w: usize, h: usize) -> Plane {
             .collect()
     };
     let (xs, ys) = (taps(w, kx, p.width), taps(h, ky, p.height));
-    let mut out = Vec::with_capacity(w * h);
-    for &(y0, y1, fy) in &ys {
+    let mut out = vec![0f32; w * h];
+    par_rows(&mut out, w, |y, row| {
+        let (y0, y1, fy) = ys[y];
         let (r0, r1) = (&p.data[y0 * p.width..][..p.width], &p.data[y1 * p.width..][..p.width]);
-        for &(x0, x1, fx) in &xs {
+        for (o, &(x0, x1, fx)) in row.iter_mut().zip(&xs) {
             let top = r0[x0] + (r0[x1] - r0[x0]) * fx;
             let bottom = r1[x0] + (r1[x1] - r1[x0]) * fx;
-            out.push(top + (bottom - top) * fy);
+            *o = top + (bottom - top) * fy;
         }
-    }
+    });
     Plane::new(w, h, out)
 }
 

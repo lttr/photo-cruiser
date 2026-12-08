@@ -8,6 +8,7 @@
 //! A darker vignette scales linear light by `1 + weight·value`, a brighter one adds
 //! `weight·value`, as darktable does.
 
+use crate::par::par_pixels;
 use crate::warmth::{encode, linear_lut};
 use image::RgbaImage;
 
@@ -31,18 +32,20 @@ pub fn apply(img: &mut RgbaImage, value: f32) {
     let lin = linear_lut();
     let scale = 2.0 / w.max(h) as f32;
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-    for (x, y, px) in img.enumerate_pixels_mut() {
+    let w = w as usize;
+    par_pixels(img, |i, px| {
+        let (x, y) = (i % w, i / w);
         let d = ((x as f32 + 0.5 - cx) * scale).hypot((y as f32 + 0.5 - cy) * scale);
         let k = weight(d);
         if k == 0.0 {
-            continue;
+            return;
         }
-        for c in &mut px.0[..3] {
+        for c in &mut px[..3] {
             let v = lin[*c as usize];
             let v = if value < 0.0 { v * (1.0 + k * value) } else { v + k * value };
             *c = encode(v);
         }
-    }
+    });
 }
 
 #[cfg(test)]

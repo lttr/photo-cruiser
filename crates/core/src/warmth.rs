@@ -11,6 +11,7 @@
 //! one slider moves only between amber and blue.
 
 use crate::adjust::{linear_to_srgb, srgb_to_linear};
+use crate::par::par_pixels;
 use image::RgbaImage;
 use std::sync::OnceLock;
 
@@ -146,13 +147,13 @@ pub fn apply(img: &mut RgbaImage, w: f32) {
     }
     let m = matrix(w);
     let lin = linear_lut();
-    for px in img.pixels_mut() {
-        let rgb = [lin[px.0[0] as usize], lin[px.0[1] as usize], lin[px.0[2] as usize]];
+    par_pixels(img, |_, px| {
+        let rgb = [lin[px[0] as usize], lin[px[1] as usize], lin[px[2] as usize]];
         let out = mul(&m, rgb);
-        for (c, v) in px.0[..3].iter_mut().zip(out) {
+        for (c, v) in px[..3].iter_mut().zip(out) {
             *c = encode(v);
         }
-    }
+    });
 }
 
 /// Saturation, (max − min) / max of linear R, G, B, below which a pixel counts as near

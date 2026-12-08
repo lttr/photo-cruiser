@@ -20,6 +20,7 @@
 //! beside it, a haze halo that its colour-guided filter hides and the self-guided one here
 //! wouldn't.
 
+use crate::par::{par_map, par_pixels};
 use crate::smooth::{Plane, guided};
 use crate::warmth::{encode, linear_lut};
 use image::RgbaImage;
@@ -73,25 +74,25 @@ pub fn apply(img: &mut RgbaImage, strength: f32) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     // Linear light through the table as it's needed: no full-size copy of it.
     let lut = linear_lut();
-    let dark: Vec<f32> = img.pixels().map(|px| lut[px.0[0].min(px.0[1]).min(px.0[2]) as usize]).collect();
+    let src: &[u8] = img.as_raw();
+    let dark = par_map(w, h, |i| lut[src[i * 4].min(src[i * 4 + 1]).min(src[i * 4 + 2]) as usize]);
     let (air, level) = airlight(img, &dark);
     if air.iter().any(|a| *a <= 1e-4) {
         return; // A black photo: no haze to measure.
     }
     drop(dark);
-    let haze: Vec<f32> = img
-        .pixels()
-        .map(|px| (0..3).map(|c| lut[px.0[c] as usize] / air[c]).fold(f32::MAX, f32::min))
-        .collect();
+    let src: &[u8] = img.as_raw();
+    let haze =
+        par_map(w, h, |i| (0..3).map(|c| lut[src[i * 4 + c] as usize] / air[c]).fold(f32::MAX, f32::min));
     let r = ((w.max(h) as f32 * RADIUS).round() as usize).max(2);
     let haze = guided(&Plane::new(w, h, haze), r, EDGE * EDGE);
     let t_min = level.powf(1.125 * DISTANCE).clamp(1.0 / 1024.0, 1.0);
-    for (px, d) in img.pixels_mut().zip(haze.data) {
-        let t = (1.0 - strength * d).max(t_min);
+    par_pixels(img, |i, px| {
+        let t = (1.0 - strength * haze.data[i]).max(t_min);
         for c in 0..3 {
-            px.0[c] = encode(clear(lut[px.0[c] as usize], air[c], t));
+            px[c] = encode(clear(lut[px[c] as usize], air[c], t));
         }
-    }
+    });
 }
 
 #[cfg(test)]

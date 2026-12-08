@@ -420,9 +420,6 @@ pub struct Preview {
     pub handle: Handle,
 }
 
-/// The preview's base is at most the image area's size times this (sharp on HiDPI).
-const PREVIEW_SCALE: f32 = 2.0;
-
 /// While the slider is dragged, the preview is rendered at most this often; the value
 /// the drag rests on (or is released at) is always rendered ([`State::tick`]).
 pub const PREVIEW_EVERY: Duration = Duration::from_millis(100);
@@ -1672,7 +1669,8 @@ impl State {
         let img = picture.unadjusted()?;
         let body = self.body_size();
         let (w, h) = img.dimensions();
-        let k = (body.width * PREVIEW_SCALE / w as f32).min(body.height * PREVIEW_SCALE / h as f32);
+        let px = self.preview_scale();
+        let k = (body.width * px / w as f32).min(body.height * px / h as f32);
         Some(match k < 1.0 {
             true => {
                 let (nw, nh) =
@@ -1681,6 +1679,13 @@ impl State {
             }
             false => (img, picture.scale),
         })
+    }
+
+    /// The preview's base is at most the image area's size times this: the display's
+    /// pixels per logical pixel, so it is sharp and no bigger. A tool re-renders it on
+    /// every slider move, so each pixel more costs time.
+    fn preview_scale(&self) -> f32 {
+        self.scale.max(1.0)
     }
 
     /// The image area's top image (script mode puts it on the GPU before the shot).
@@ -1985,7 +1990,7 @@ impl State {
         }
         let path = self.edits.get(&photo).and_then(|p| p.edits.backup.clone()).unwrap_or(photo);
         let body = self.body_size();
-        let side = ((body.width.max(body.height) * PREVIEW_SCALE) as u32).min(self.max_side);
+        let side = ((body.width.max(body.height) * self.preview_scale()) as u32).min(self.max_side);
         let job = OriginalJob { index: self.index, path, side, geometry: shown.geometry() };
         if self.original_image.as_ref().is_some_and(|o| o.job == job) {
             return None;

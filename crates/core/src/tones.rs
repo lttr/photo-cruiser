@@ -11,6 +11,7 @@
 //! shadows' change: there is less room above middle grey (about 2.4 EV) than below.
 
 use crate::adjust::{LUMA, MIDDLE_GREY};
+use crate::par::{par_map, par_pixels};
 use crate::smooth::{Plane, guided};
 use crate::warmth::{encode, linear_lut};
 use image::RgbaImage;
@@ -39,21 +40,19 @@ pub fn apply(img: &mut RgbaImage, strength: f32) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let lin = linear_lut();
     let grey = MIDDLE_GREY.log2();
-    let ev: Vec<f32> = img
-        .pixels()
-        .map(|px| {
-            let y: f32 = (0..3).map(|c| LUMA[c] * lin[px.0[c] as usize]).sum();
-            y.max(1e-4).log2() - grey
-        })
-        .collect();
+    let src: &[u8] = img.as_raw();
+    let ev = par_map(w, h, |i| {
+        let y: f32 = (0..3).map(|c| LUMA[c] * lin[src[i * 4 + c] as usize]).sum();
+        y.max(1e-4).log2() - grey
+    });
     let r = ((w.max(h) as f32 * RADIUS).round() as usize).max(1);
     let area = guided(&Plane::new(w, h, ev), r, EDGE_EV * EDGE_EV);
-    for (px, d) in img.pixels_mut().zip(area.data) {
-        let k = curve(d, strength).exp2();
-        for c in &mut px.0[..3] {
+    par_pixels(img, |i, px| {
+        let k = curve(area.data[i], strength).exp2();
+        for c in &mut px[..3] {
             *c = encode(lin[*c as usize] * k);
         }
-    }
+    });
 }
 
 #[cfg(test)]

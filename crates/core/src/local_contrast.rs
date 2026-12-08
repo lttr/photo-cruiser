@@ -15,6 +15,7 @@
 //! detail is the identity; tones are left to Shadows & highlights.
 
 use crate::adjust::LUMA;
+use crate::par::par_rows;
 use crate::warmth::{encode, linear_lut};
 use image::RgbaImage;
 
@@ -120,26 +121,6 @@ fn weight(k: usize, v: f32) -> f32 {
     } else {
         0.0
     }
-}
-
-/// `f(y, row)` for each row of `data` (`w` wide), the rows split among the CPU's threads.
-fn par_rows<T: Send>(data: &mut [T], w: usize, f: impl Fn(usize, &mut [T]) + Sync) {
-    let rows = data.len() / w;
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    // Small levels aren't worth a thread.
-    let per = rows.div_ceil(threads).max(65_536usize.div_ceil(w));
-    let run = |c: usize, chunk: &mut [T]| {
-        chunk.chunks_exact_mut(w).enumerate().for_each(|(i, row)| f(c * per + i, row));
-    };
-    if per >= rows {
-        return run(0, data);
-    }
-    std::thread::scope(|s| {
-        for (c, chunk) in data.chunks_mut(per * w).enumerate() {
-            let run = &run;
-            s.spawn(move || run(c, chunk));
-        }
-    });
 }
 
 /// One level of a pyramid, row by row.

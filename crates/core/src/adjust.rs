@@ -10,6 +10,7 @@
 //! value changes nothing, and a stack never stores it ([`crate::EditStack::set_adjust`]).
 
 use crate::edit::{EditStack, Op};
+use crate::par::{par_map, par_pixels};
 use crate::warmth::{encode, linear_lut};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
@@ -304,11 +305,11 @@ pub(crate) fn to_byte(v: f32) -> u8 {
 
 /// An 8-bit curve each on R, G and B; alpha stays.
 fn map_rgb(img: &mut RgbaImage, luts: &[[u8; 256]; 3]) {
-    for px in img.pixels_mut() {
-        for (c, lut) in px.0[..3].iter_mut().zip(luts) {
+    par_pixels(img, |_, px| {
+        for (c, lut) in px[..3].iter_mut().zip(luts) {
             *c = lut[*c as usize];
         }
-    }
+    });
 }
 
 /// Exposure: linear light × 2^ev, clipped at white.
@@ -366,23 +367,23 @@ pub(crate) const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
 /// like Lab L), for tools that change the lightness ([`relight`]).
 pub(crate) fn lightness(img: &RgbaImage) -> (Vec<f32>, Vec<f32>) {
     let lin = linear_lut();
-    let luma: Vec<f32> =
-        img.pixels().map(|px| (0..3).map(|c| LUMA[c] * lin[px.0[c] as usize]).sum()).collect();
-    let light = luma.iter().map(|y| linear_to_srgb(*y)).collect();
+    let (w, h, src) = (img.width() as usize, img.height() as usize, img.as_raw());
+    let luma = par_map(w, h, |i| (0..3).map(|c| LUMA[c] * lin[src[i * 4 + c] as usize]).sum());
+    let light = par_map(w, h, |i| linear_to_srgb(luma[i]));
     (luma, light)
 }
 
 /// Give each pixel `i` of `img` (luminance `luma[i]`) the lightness `new(i)`, clamped to
 /// 0–1, as a gain on linear RGB so the hue stays; alpha stays.
-pub(crate) fn relight(img: &mut RgbaImage, luma: &[f32], new: impl Fn(usize) -> f32) {
+pub(crate) fn relight(img: &mut RgbaImage, luma: &[f32], new: impl Fn(usize) -> f32 + Sync) {
     let lin = linear_lut();
-    for (i, px) in img.pixels_mut().enumerate() {
+    par_pixels(img, |i, px| {
         let new = new(i).clamp(0.0, 1.0);
         let k = if luma[i] > 1e-5 { srgb_to_linear(new) / luma[i] } else { 1.0 };
-        for c in &mut px.0[..3] {
+        for c in &mut px[..3] {
             *c = encode(lin[*c as usize] * k);
         }
-    }
+    });
 }
 
 /// The EV that brings the mean linear luminance (after clipping at white) to

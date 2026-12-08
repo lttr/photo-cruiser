@@ -22,6 +22,7 @@ pub mod levels;
 pub mod loader;
 pub mod local_contrast;
 pub mod meta;
+mod par;
 pub mod rating;
 pub mod render;
 pub mod sharpen;
