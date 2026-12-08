@@ -134,22 +134,35 @@ pub fn pick<'a>(full: &'a Handle, smaller: &'a [Handle], w: f32) -> &'a Handle {
     smaller.iter().rev().find(|h| width(h) >= w).unwrap_or(full)
 }
 
-/// Decode a photo's original file (its backup, once saved) for showing it without edits,
-/// at most `side` px.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Decode a photo's original file (its backup, once saved) for showing it without its
+/// colour edits, at most `side` px. The geometry (crop, turn, straighten) stays, so the
+/// colours compare at a glance.
+#[derive(Clone, Debug, PartialEq)]
 pub struct OriginalJob {
     pub index: usize,
     pub path: PathBuf,
     pub side: u32,
+    pub geometry: EditStack,
 }
 
 /// Run an [`OriginalJob`] (blocking).
 pub fn original_job(job: &OriginalJob) -> Loaded {
     let d = photo_cruiser_core::decode::decode_max_side(&job.path, Some(job.side)).map_err(failed)?;
-    Ok(Picture::unedited(d))
+    if job.geometry.is_empty() {
+        return Ok(Picture::unedited(d));
+    }
+    let img = photo_cruiser_core::render::render(&d, &job.geometry, Default::default()).map_err(failed)?;
+    let (w, h) = img.dimensions();
+    Ok(Picture {
+        source: d.source_size(),
+        scale: d.pixel_scale(),
+        handle: Handle::from_rgba(w, h, img.into_raw()),
+        base: None,
+        smaller: Arc::new([]),
+    })
 }
 
-/// The current photo's original, without any edits (what holding `O` shows).
+/// The current photo's original, without its colour edits (what holding `O` shows).
 #[derive(Clone, Debug)]
 struct Original {
     job: OriginalJob,
@@ -1958,14 +1971,14 @@ impl State {
             return None;
         }
         let photo = self.current_path()?.to_path_buf();
-        let edited = !self.stack().is_empty();
-        if !edited || !(self.original || self.current().is_some()) {
+        let shown = self.display_stack(self.index);
+        if !shown.has_tones() || !(self.original || self.current().is_some()) {
             return None;
         }
         let path = self.edits.get(&photo).and_then(|p| p.edits.backup.clone()).unwrap_or(photo);
         let body = self.body_size();
         let side = ((body.width.max(body.height) * PREVIEW_SCALE) as u32).min(self.max_side);
-        let job = OriginalJob { index: self.index, path, side };
+        let job = OriginalJob { index: self.index, path, side, geometry: shown.geometry() };
         if self.original_image.as_ref().is_some_and(|o| o.job == job) {
             return None;
         }
@@ -1987,10 +2000,11 @@ impl State {
         }
     }
 
-    /// The original, while it is held and decoded (an unedited photo shows as it is).
+    /// The original, while it is held and decoded (a photo without colour edits shows as
+    /// it is).
     pub fn original_handle(&self) -> Option<&Handle> {
         let o = self.original_image.as_ref().filter(|o| self.original && o.job.index == self.index)?;
-        let edited = !self.stack().is_empty();
+        let edited = self.stack().has_tones();
         match &o.image {
             Some(Ok(p)) if edited && self.view == View::Photo && self.mode == Mode::Browse => Some(&p.handle),
             _ => None,
@@ -2426,7 +2440,7 @@ impl State {
             s += ", muted";
         }
         if self.original_handle().is_some() {
-            s += " · original, without edits";
+            s += " · original colours, without colour edits";
         }
         if let Some(pct) = self.zoom_percent() {
             s += &format!(" · zoom {pct:.0}%");
@@ -2610,7 +2624,7 @@ pub struct Dump {
     /// The image the main one replaced still shows under it: the main one isn't
     /// confirmed on the GPU yet (no blank frames while it uploads).
     pub underlay: bool,
-    /// The original shows, without edits (held: `show_original`).
+    /// The original colours show, without colour edits (held: `show_original`).
     pub original: bool,
     /// How far the photo is zoomed in (scale 1: the whole photo).
     pub zoom: Zoom,

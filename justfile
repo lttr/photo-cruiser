@@ -105,11 +105,12 @@ verify: check
     # Straighten on the tilted horizon (3.4° clockwise): opens at about −3.4°, back there
     # after a change; the whole photo shows, straightened.
     shot straighten "$photos/straighten" '.index == 0 and (.edits | length) == 1 and .edits[0].tool == "straighten" and (.edits[0].value + 3.4 | fabs) <= 0.5 and .tool.tool == "straighten" and .tool.value == .tool.opening and .tool.opening == .edits[0].value and .preview == true and .dirty == true and .errors == []'
-    # Holding O on the saved, cropped img1.png: its original from the backup, uncropped.
-    shot original "$photos" '.index == 0 and .original == true and .edits == [{"op":"crop","x":40,"y":30,"w":200,"h":150}] and (.status | contains("original, without edits")) and .errors == []'
+    # Holding O on the saved, cropped img1.png, brightened: its original colours from the
+    # backup, cropped like the photo.
+    shot original "$photos" '.index == 0 and .original == true and .edits == [{"op":"crop","x":40,"y":30,"w":200,"h":150},{"op":"adjust","tool":"exposure","value":1.0}] and (.status | contains("original colours")) and .errors == []'
     # Vignette on the saved, cropped img1.png: opens at -0.5, back to -0.5 after a change,
     # on the cropped frame.
-    shot vignette "$photos" '.index == 0 and .edits == [{"op":"crop","x":40,"y":30,"w":200,"h":150},{"op":"adjust","tool":"vignette","value":-0.5}] and .tool.tool == "vignette" and .tool.value == -0.5 and .tool.opening == -0.5 and .preview == true and .dirty == true and .errors == []'
+    shot vignette "$photos" '.index == 0 and .edits == [{"op":"crop","x":40,"y":30,"w":200,"h":150},{"op":"adjust","tool":"exposure","value":1.0},{"op":"adjust","tool":"vignette","value":-0.5}] and .tool.tool == "vignette" and .tool.value == -0.5 and .tool.opening == -0.5 and .preview == true and .dirty == true and .errors == []'
     # Videos play in the photo view, without sound here: the portrait clip stands upright
     # (see verify-video.png); a pause holds it; the next photo stops it.
     shot video "{{fixtures}}/video" '.index == 2 and .view == "photo" and (.playback.path | endswith("portrait.MOV")) and .playback.ready == true and .playback.duration == 0.5 and .errors == []'

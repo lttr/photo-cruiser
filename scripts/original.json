@@ -1,4 +1,6 @@
 [
   { "action": "show_photo", "index": 0 },
+  { "action": "open_tool", "tool": "exposure" },
+  { "action": "set_adjust", "value": 1.0 },
   { "action": "show_original", "on": true }
 ]

@@ -2277,7 +2277,7 @@ fn update_hold_to_see_the_original() {
     // Unedited: it already is the original; nothing to fetch.
     s.apply(&Action::ShowOriginal { on: true });
     assert!(s.original && s.original_handle().is_none() && s.original_ready().is_none());
-    // Cropped and brightened: the original is fetched ahead, whole and without edits.
+    // Only cropped: the colours are the original's; nothing to fetch.
     s.apply(&Action::SetCrop(Rect::new(0.0, 0.0, 100.0, 80.0)));
     s.apply(&Action::ApplyCrop);
     s.apply(&Action::OpenTool { tool: Tool::Exposure });
@@ -2294,8 +2294,13 @@ fn update_hold_to_see_the_original() {
     assert_eq!(v["original"], true);
     let iced::widget::image::Handle::Rgba { width, height, .. } = s.original_handle().unwrap() else {
         panic!()
+    settle(&mut s);
+    s.apply(&Action::ShowOriginal { on: true });
+    settle(&mut s);
+    assert!(s.original_handle().is_none() && s.original_ready().is_none(), "crop only");
+    // Cropped and brightened: the original is fetched ahead, cropped, without the colours.
     };
-    assert_eq!((*width, *height), (320, 240), "uncropped");
+    assert_eq!((*width, *height), (100, 80), "cropped like the photo");
     s.apply(&Action::ShowOriginal { on: false });
     assert!(s.original_handle().is_none());
     assert_eq!(s.stack().adjust(Tool::Exposure), Some(1.5), "the edits are untouched");
@@ -2317,7 +2322,7 @@ fn update_hold_to_see_the_original() {
     s.apply(&Action::ShowOriginal { on: true });
     settle(&mut s);
     let iced::widget::image::Handle::Rgba { width, .. } = s.original_handle().unwrap() else { panic!() };
-    assert_eq!(*width, 320, "from the backup, not the saved crop");
+    assert_eq!(*width, 100, "from the backup, cropped once (not the saved crop cropped again)");
     assert!(s.errors.is_empty(), "{:?}", s.errors);
 }
 
@@ -2359,19 +2364,19 @@ fn original_key_and_button_held() {
         h.emu.update(&h.prog, messages[0].clone());
     };
     press(&mut h, iced_test::simulator::press_key(Key::Character("o".into()), None));
-    h.until("the original", |h| h.has_text("original, without edits"));
+    h.until("the original", |h| h.has_text("original colours"));
     let original = mean(&h.snapshot("original"), centre);
     assert!(original < edited - 20.0, "the original is darker than +2 EV: {original} vs {edited}");
     press(&mut h, iced_test::simulator::release_key(Key::Character("o".into())));
-    assert!(!h.has_text("original, without edits"), "{}", h.status());
+    assert!(!h.has_text("original colours"), "{}", h.status());
     assert!((mean(&h.snapshot("again"), centre) - edited).abs() < 2.0, "edits back on release");
     // The footer button: down shows it, up anywhere (here: over the photo) ends it.
     let b = h.bounds("original-button").unwrap().center();
     h.run(Interaction::Mouse(Mouse::Press { button: Button::Left, target: Some(Target::Point(b)) }));
-    assert!(h.has_text("original, without edits"));
+    assert!(h.has_text("original colours"));
     h.run(Interaction::Mouse(Mouse::Move(Target::Point(centre))));
     h.run(Interaction::Mouse(Mouse::Release { button: Button::Left, target: Some(Target::Point(centre)) }));
-    assert!(!h.has_text("original, without edits"));
+    assert!(!h.has_text("original colours"));
     assert!(h.bounds("tool").is_some(), "the tool stays open");
 }
 

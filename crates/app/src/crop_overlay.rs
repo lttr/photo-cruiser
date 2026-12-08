@@ -201,7 +201,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+S", "Save now (leaving a photo saves it)"),
     ("R", "Crop: next aspect ratio (original, free, 1:1, 3:2, …)"),
     ("X", "Crop: portrait / landscape"),
-    ("O  \\  (hold)", "Show the original photo, without edits"),
+    ("O  \\  (hold)", "Show the original colours, without colour edits (crop and turn stay)"),
     ("+  -   wheel", "Zoom in / out (drag to move around)"),
     ("Shift+1   double-click", "Zoom: whole photo / actual pixels"),
     ("F  F11", "Full screen on / off"),
