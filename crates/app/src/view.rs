@@ -119,7 +119,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
             crop: s.mode == Mode::Crop,
             tool: s.tool.is_some(),
             adjusting: s.tool.as_ref().is_some_and(|p| p.drag.is_some()),
-            fullscreen: s.fullscreen,
             original: s.original,
             grid,
             video: s.is_video(),

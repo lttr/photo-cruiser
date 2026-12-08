@@ -783,7 +783,12 @@ fn fullscreen_hides_bars_and_keys() {
     h.keys(Key::Named(Named::Escape), 1);
     assert!(h.bounds("menu-button").is_none(), "first Esc only leaves crop mode, and its footer");
     h.keys(Key::Named(Named::Escape), 1);
-    assert_eq!(h.status(), "img2.jpg · 2 / 9");
+    assert!(h.bounds("grid-area").is_some(), "the next Esc: the grid, still in full screen");
+    assert!(h.bounds("menu-button").is_none());
+    h.keys(Key::Named(Named::Escape), 1);
+    assert!(h.bounds("menu-button").is_some(), "Esc in the grid leaves full screen");
+    h.keys(Key::Named(Named::Enter), 1);
+    h.until("img2 shown", |h| h.bounds("photo").is_some());
 
     // Switched on, the panels and a tool's footer stay in full screen.
     h.keys(Key::Character("f".into()), 1);
@@ -2110,7 +2115,6 @@ fn tool_keys() {
         key_message(&Key::Character("r".into()), &Key::Character("R".into()), Modifiers::SHIFT, crop);
     assert!(matches!(shift_r, Some(Message::Action(Action::RotateRight))), "crop: Shift+R still turns");
     assert_eq!(action(Key::Named(Named::Enter), tool), Action::CloseTool);
-    assert_eq!(action(Key::Named(Named::Escape), Modes { fullscreen: true, ..tool }), Action::CancelTool);
     let help = Modes { help: true, ..tool };
     assert_eq!(action(Key::Named(Named::Escape), help), Action::ToggleHelp, "panels close first");
 }
@@ -2628,8 +2632,9 @@ fn zoom_keys() {
     let esc = Key::Named(Named::Escape);
     let zoomed = Modes { zoomed: true, ..photo };
     assert_eq!(on(esc.clone(), zoomed), Some(Action::ZoomFit));
-    assert_eq!(on(esc.clone(), Modes { fullscreen: true, ..zoomed }), Some(Action::ZoomFit));
     assert_eq!(on(esc.clone(), Modes { tool: true, ..zoomed }), Some(Action::CancelTool));
+    // Full screen or not: from a photo to the grid; from the grid, out of full screen.
+    assert_eq!(on(esc.clone(), Modes { grid: true, ..photo }), Some(Action::ExitFullscreen));
     assert_eq!(on(esc, photo), Some(Action::ShowGrid));
 }
 

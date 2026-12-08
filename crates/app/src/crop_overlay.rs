@@ -39,7 +39,6 @@ pub struct Modes {
     pub tool: bool,
     /// Its slider has a value not set yet (dragged, or stepped with a key still down).
     pub adjusting: bool,
-    pub fullscreen: bool,
     /// The original is held to be seen (its key's release ends it).
     pub original: bool,
     /// The grid shows (not a single photo).
@@ -213,13 +212,13 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("?  F1", "Keyboard shortcuts"),
     (
         "Esc",
-        "Close menu, cancel the tool, drop the crop selection, zoom out, leave full screen, back to the grid",
+        "Close menu, cancel the tool, drop the crop selection, zoom out, back to the grid, leave full screen",
     ),
 ];
 
 /// `key` ignores Shift, `modified` doesn't (Shift+/ is `/` and `?`): symbols like `?` are
-/// matched on `modified`. `Esc` closes the menu or panel, then leaves crop mode, then full
-/// screen, then goes back from the photo to the grid.
+/// matched on `modified`. `Esc` closes the menu or panel, then leaves crop mode, then goes
+/// back from the photo to the grid (in full screen too), then leaves full screen.
 /// Keys matched by where they are, not by what they type: the `1` key is the one left of
 /// `2` on every layout (on a Czech one it types `+`). `None`: not such a key, see
 /// [`key_message`].
@@ -402,7 +401,8 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         Key::Named(Named::Escape) if m.tool => Action::CancelTool.into(),
         Key::Named(Named::Escape) if m.crop => Action::ExitCrop.into(),
         Key::Named(Named::Escape) if m.zoomed => Action::ZoomFit.into(),
-        Key::Named(Named::Escape) if m.fullscreen || m.grid => Action::ExitFullscreen.into(),
+        // From a photo to the grid, in full screen too; from the grid, out of full screen.
+        Key::Named(Named::Escape) if m.grid => Action::ExitFullscreen.into(),
         Key::Named(Named::Escape) => Action::ShowGrid.into(),
         Key::Named(Named::F11) => Action::ToggleFullscreen.into(),
         Key::Named(Named::F10 | Named::ContextMenu) if !m.menu => Action::MenuFocus { index: 0 }.into(),
