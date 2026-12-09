@@ -172,7 +172,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Shift+→  Shift+←", "Video: 5 s forward / back (a click on the bar: there)"),
     ("1", "Star on / off: a photo to keep"),
     ("Shift+X", "Reject on / off: the odd photo out, left out when the folder is exported"),
-    ("Ctrl+1", "Only the starred photos / all photos"),
+    ("Ctrl+1", "Only the starred photos / all photos, in every folder"),
     ("Ctrl+K", "Find an action by name"),
     ("Ctrl+O", "Open folder"),
     (

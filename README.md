@@ -107,7 +107,7 @@ The app lists every shortcut under `?` (or F1); Ctrl+K finds any action by name.
 | Enter | Grid: open the photo; crop: apply; tool: done |
 | Esc | Close menu, cancel the tool, drop the crop selection, zoom out, back to the grid, leave full screen |
 | 1 | Star on / off: a photo to keep |
-| Ctrl+1 | Only the starred photos / all photos |
+| Ctrl+1 | Only the starred photos / all photos, in every folder until switched back |
 | C, Q, A, W, M, E, T, D, B, S, P, V | Crop and the tools, see [Editing](#editing) |
 | Shift+R / Shift+L | Turn right / left |
 | Ctrl+Z, u / Ctrl+Shift+Z, Ctrl+Y | Undo / redo |

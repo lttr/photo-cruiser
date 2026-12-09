@@ -2095,7 +2095,8 @@ impl State {
     }
 
     /// Open a folder (in the grid), or a file's folder positioned on that file (in the photo
-    /// view). Resets everything except the error log and full screen.
+    /// view). Resets everything except the error log, full screen and "starred only" (a
+    /// switch for every folder, applied once the new folder's stars are read).
     fn open(&mut self, path: &Path) {
         let path = source::local_path(path);
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -2111,7 +2112,7 @@ impl State {
         self.ratings_generation += 1;
         self.ratings_running = false;
         self.all.clear();
-        (self.starred_only, self.filtered) = (false, false);
+        self.filtered = false;
         self.view = if file.is_some() { View::Photo } else { View::Grid };
         self.grid_offset = 0.0;
         self.scroll = Some(0.0);

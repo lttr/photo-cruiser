@@ -1341,7 +1341,15 @@ fn update_starred_only() {
     s.apply(&Action::ToggleStarredOnly);
     settle(&mut s);
     assert_eq!((s.len(), s.current_name()), (2, Some("img9.webp")));
-    // Opening a folder shows all of it.
+    // The switch holds for the next folder too.
+    let other = tempfile::tempdir().unwrap();
+    copy_dir(&fixtures(), other.path());
+    photo_cruiser_core::rating::star(&other.path().join("img1.png"), true).unwrap();
+    s.apply(&Action::Open { path: other.path().into() });
+    settle(&mut s);
+    assert_eq!((s.len(), s.starred_only, s.filtered), (1, true, true));
+    assert_eq!(s.current_name(), Some("img1.png"));
+    s.apply(&Action::ToggleStarredOnly);
     s.apply(&Action::Open { path: dir.path().into() });
     settle(&mut s);
     assert_eq!((s.len(), s.starred_only), (9, false));
