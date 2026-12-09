@@ -849,3 +849,34 @@ fn straighten_render_and_save() {
     assert_eq!((&v["ops"][1]["tool"], &v["dirty"]), (&json!("straighten"), &json!(false)));
     assert_eq!(image::image_dimensions(photo).unwrap(), scaled(320.0, 140.0, -3.4));
 }
+
+#[test]
+fn bucket_add_list_copy_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let run = |args: &[&str], code: i32| -> Value {
+        let out =
+            pcr().env("XDG_STATE_HOME", &state).args(args).assert().code(code).get_output().stdout.clone();
+        serde_json::from_slice(&out).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out)))
+    };
+    let (a, b) = (fixtures().join("img2.jpg"), fixtures().join("video").join("clip.mp4"));
+    let (a, b) = (a.canonicalize().unwrap(), b.canonicalize().unwrap());
+    assert_eq!(run(&["bucket", "--json"], 0)["count"], 0, "missing: empty");
+    let v =
+        run(&["bucket", "add", a.to_str().unwrap(), b.to_str().unwrap(), a.to_str().unwrap(), "--json"], 0);
+    assert_eq!(v["paths"], json!([a, b]), "in the order added, once");
+    assert!(state.join("photo-cruiser").join("bucket.json").is_file());
+
+    let out = dir.path().join("out");
+    let v = run(&["bucket", "copy", "-o", out.to_str().unwrap(), "--json"], 0);
+    assert_eq!(v["copied"], json!([out.join("img2.jpg"), out.join("clip.mp4")]));
+    assert_eq!(std::fs::read(out.join("img2.jpg")).unwrap(), std::fs::read(&a).unwrap());
+    let v = run(&["bucket", "copy", "-o", out.to_str().unwrap(), "--json"], 0);
+    assert_eq!((v["copied"].as_array().unwrap().len(), v["present"].as_array().unwrap().len()), (0, 2));
+
+    let v = run(&["bucket", "remove", a.to_str().unwrap(), "--json"], 0);
+    assert_eq!(v["paths"], json!([b]));
+    assert_eq!(run(&["bucket", "empty", "--json"], 0)["count"], 0);
+    assert!(b.is_file(), "the files stay");
+    assert_eq!(run(&["bucket", "add", "/nope/x.jpg", "--json"], 2)["error"]["kind"], "io");
+}

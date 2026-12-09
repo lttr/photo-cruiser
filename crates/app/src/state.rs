@@ -28,6 +28,7 @@ use crate::palette::{self, Palette};
 use iced::widget::image::Handle;
 use image::RgbaImage;
 use photo_cruiser_core::adjust::{self, Tool};
+use photo_cruiser_core::bucket::{self, Bucket, CopyReport};
 use photo_cruiser_core::catalog;
 use photo_cruiser_core::crop::{Aspect, CropTool, MouseKind};
 use photo_cruiser_core::geom::PixelRect;
@@ -240,6 +241,9 @@ pub enum Queued {
     Save(PathBuf),
     /// Write the photo's star ([`State::ratings`]) into its file or XMP sidecar.
     Star(PathBuf),
+    /// Copy the bucket's files into this folder ([`Action::CopyBucket`]), after the saves
+    /// queued before it.
+    CopyBucket(PathBuf),
 }
 
 /// A started [`Queued`] job.
@@ -248,6 +252,8 @@ pub enum Io {
     Store(PathBuf, EditStack),
     Save(PathBuf, EditStack),
     Star(PathBuf, i8),
+    /// The files, the target folder.
+    CopyBucket(Vec<PathBuf>, PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -255,6 +261,7 @@ pub enum IoDone {
     Stored(PathBuf, Result<(), String>),
     Saved(PathBuf, Result<SaveReport, String>),
     Starred(PathBuf, Result<(), String>),
+    CopiedBucket(PathBuf, Result<CopyReport, String>),
 }
 
 /// Run an [`Io`] job (blocking).
@@ -272,6 +279,10 @@ pub fn io_job(io: Io) -> IoDone {
         Io::Star(path, r) => {
             let done = rating::set(&path, r).map(|_| ()).map_err(msg);
             IoDone::Starred(path, done)
+        }
+        Io::CopyBucket(paths, to) => {
+            let r = bucket::copy(&paths, &to).map_err(msg);
+            IoDone::CopiedBucket(to, r)
         }
     }
 }
@@ -515,6 +526,11 @@ pub struct State {
     /// Where the times taken are kept between runs ([`taken::cache_file`]); the interactive
     /// app only.
     pub taken_cache: Option<PathBuf>,
+    /// The bucket ([`photo_cruiser_core::bucket`]): photos and videos from any folders
+    /// (`\`). The app loads and keeps it; script mode and tests start empty.
+    pub bucket: Bucket,
+    /// The bucket shows in place of a folder ([`Action::ShowBucket`]).
+    pub bucket_view: bool,
     /// The folder could not be read.
     pub folder_error: Option<String>,
     pub index: usize,
@@ -607,7 +623,7 @@ pub struct State {
     /// The open one-slider tool.
     pub tool: Option<ToolPanel>,
     pub preview: Option<Preview>,
-    /// The original is held to be seen (`O`, `\`, the footer's Original button).
+    /// The original is held to be seen (`O`, the footer's Original button).
     pub original: bool,
     /// How far the photo view is zoomed in ([`Zoom::FIT`]: the whole photo).
     pub zoom: Zoom,
@@ -635,6 +651,8 @@ impl State {
             taken: HashMap::new(),
             taken_cached: HashMap::new(),
             taken_cache: None,
+            bucket: Bucket::default(),
+            bucket_view: false,
             folder_error: None,
             index: 0,
             loader: Loader::default(),
@@ -836,7 +854,7 @@ impl State {
         self.shown = Some(Shown { index: self.index, handle, smaller, sharp });
     }
 
-    fn error(&mut self, msg: String) {
+    pub(crate) fn error(&mut self, msg: String) {
         eprintln!("photo-cruiser: {msg}");
         self.errors.push(msg);
     }
@@ -967,7 +985,7 @@ impl State {
     fn show_tree(&mut self) {
         self.tree_panel = true;
         self.tree.refresh();
-        if let Some(f) = self.folder.as_ref().map(|f| f.path.clone()) {
+        if let Some(f) = self.open_dir().map(Path::to_path_buf) {
             self.tree.reveal(&f);
         }
         // The scrollable is new (at the top).
@@ -1066,7 +1084,7 @@ impl State {
                 self.leave();
                 self.open(path);
                 if self.tree_panel
-                    && let Some(f) = self.folder.as_ref().map(|f| f.path.clone())
+                    && let Some(f) = self.open_dir().map(Path::to_path_buf)
                 {
                     self.tree.reveal(&f);
                     self.reveal_tree_cursor(true);
@@ -1296,13 +1314,42 @@ impl State {
                 self.starred_only = !self.starred_only;
                 self.sync_filter();
             }
+            Action::ToggleBucket => {
+                let Some(path) = self.current_path().map(Path::to_path_buf) else {
+                    return self.error_effect("toggle_bucket: no photo");
+                };
+                self.bucket.toggle(&path);
+            }
+            Action::ShowBucket => {
+                self.leave();
+                self.open_bucket();
+            }
+            Action::CopyBucket { to } => {
+                if self.bucket.is_empty() {
+                    return self.error_effect("copy_bucket: the bucket is empty");
+                }
+                // The photo on screen first: its edits go along.
+                if self.dirty()
+                    && let Some(path) = self.current_path().map(Path::to_path_buf)
+                {
+                    self.queue_save(path);
+                }
+                let n = self.bucket.len();
+                self.notice = Some(format!("copying {n} file{} to {}…", plural(n), tilde(to)));
+                self.enqueue(Queued::CopyBucket(to.clone()));
+            }
+            Action::EmptyBucket => {
+                let n = self.bucket.len();
+                self.bucket = Bucket::default();
+                self.notice = Some(format!("bucket emptied ({n} file{})", plural(n)));
+            }
             Action::ToggleEditsPanel => self.edits_panel = !self.edits_panel,
             Action::ToggleInfoPanel => self.info_panel = !self.info_panel,
             Action::ToggleTree if self.tree_panel => (self.tree_panel, self.tree_focus) = (false, false),
             Action::ToggleTree => self.show_tree(),
             Action::FocusTree => {
                 if self.tree_panel {
-                    if let Some(f) = self.folder.as_ref().map(|f| f.path.clone()) {
+                    if let Some(f) = self.open_dir().map(Path::to_path_buf) {
                         self.tree.reveal(&f);
                     }
                     self.reveal_tree_cursor(true);
@@ -1335,7 +1382,7 @@ impl State {
                 if let Some(i) = index {
                     self.tree.select(*i);
                 }
-                let open = self.folder.as_ref().map(|f| f.path.as_path());
+                let open = self.open_dir();
                 if let Some(path) = self.tree.cursor().filter(|p| Some(*p) != open).map(Path::to_path_buf) {
                     self.leave();
                     self.open(&path);
@@ -1853,7 +1900,7 @@ impl State {
             .chain(&self.queue)
             .filter_map(|q| match q {
                 Queued::Save(p) => Some(p.as_path()),
-                Queued::Store(_) | Queued::Star(_) => None,
+                Queued::Store(_) | Queued::Star(_) | Queued::CopyBucket(_) => None,
             })
             .collect()
     }
@@ -1869,6 +1916,7 @@ impl State {
             Queued::Store(p) => Io::Store(p.clone(), self.stack_of(p)),
             Queued::Save(p) => Io::Save(p.clone(), self.stack_of(p)),
             Queued::Star(p) => Io::Star(p.clone(), self.ratings.get(p).copied().unwrap_or(0)),
+            Queued::CopyBucket(to) => Io::CopyBucket(self.bucket.paths.clone(), to.clone()),
         };
         self.running = Some(job);
         Some(io)
@@ -1876,6 +1924,7 @@ impl State {
 
     pub fn finish_io(&mut self, done: IoDone) {
         self.running = None;
+        let mut notice = None;
         match done {
             IoDone::Stored(_, Ok(())) => {}
             IoDone::Stored(path, Err(e)) => {
@@ -1892,12 +1941,36 @@ impl State {
                 self.ratings.remove(&path);
                 self.error(format!("cannot rate: {e}"));
             }
+            IoDone::CopiedBucket(to, Err(e)) => {
+                self.error(format!("cannot copy the bucket: {e}"));
+                notice = Some(format!("bucket not copied to {}", tilde(&to)));
+            }
+            IoDone::CopiedBucket(to, Ok(report)) => notice = Some(self.copied(&to, report)),
         }
         if self.io_idle() {
             self.notice = None;
         }
+        if notice.is_some() {
+            self.notice = notice;
+        }
         self.sync_display();
         self.sync_under();
+    }
+
+    /// The bucket was copied: the errors to the log, a notice of what happened.
+    fn copied(&mut self, to: &Path, report: CopyReport) -> String {
+        for (path, e) in &report.failed {
+            self.error(format!("cannot copy {}: {e}", path.display()));
+        }
+        let n = report.copied.len();
+        let mut s = format!("copied {n} file{} to {}", plural(n), tilde(to));
+        if !report.present.is_empty() {
+            s += &format!(", {} there already", report.present.len());
+        }
+        if !report.failed.is_empty() {
+            s += &format!(", {} failed", report.failed.len());
+        }
+        s
     }
 
     /// A save finished: the photo may have a new name, its cached images are reloaded,
@@ -1929,6 +2002,7 @@ impl State {
             if let Some(r) = self.ratings.remove(&path) {
                 self.ratings.insert(new.clone(), r);
             }
+            self.bucket.renamed(&path, &new);
         }
         match store::load(&new) {
             Ok(on_disk) => {
@@ -2138,6 +2212,7 @@ impl State {
         };
         self.all.clear();
         self.filtered = false;
+        self.bucket_view = false;
         self.view = if file.is_some() { View::Photo } else { View::Grid };
         self.grid_offset = 0.0;
         self.scroll = Some(0.0);
@@ -2179,6 +2254,64 @@ impl State {
                 self.error(msg);
             }
         }
+    }
+
+    /// Show the bucket's photos and videos in the grid, like a folder: by the time taken
+    /// once that is read, else in the order they were added. Files gone since (deleted,
+    /// a share not mounted) are left out, with a notice; they stay in the bucket.
+    fn open_bucket(&mut self) {
+        self.loader.reset();
+        self.thumbs.reset();
+        self.displayed.clear();
+        self.ratings.clear();
+        self.ratings_generation += 1;
+        self.ratings_running = false;
+        self.taken.clear();
+        self.taken_cached = HashMap::new();
+        self.filtered = false;
+        self.bucket_view = true;
+        self.view = View::Grid;
+        self.grid_offset = 0.0;
+        self.scroll = Some(0.0);
+        (self.shown, self.fade) = (None, None);
+        self.crop.clear();
+        self.mode = Mode::Browse;
+        self.index = 0;
+        self.folder_error = None;
+        let (entries, gone): (Vec<_>, Vec<_>) = self
+            .bucket
+            .paths
+            .iter()
+            .map(|p| Entry {
+                name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                path: p.clone(),
+            })
+            .partition(|e| e.path.is_file());
+        if !gone.is_empty() {
+            let n = gone.len();
+            self.notice = Some(format!("{n} file{} in the bucket can't be found", plural(n)));
+        }
+        self.sizes.reset(entries.len());
+        self.all = entries.clone();
+        self.folder = Some(Folder { path: PathBuf::new(), entries });
+        if let Some(path) = self.current_path().map(Path::to_path_buf) {
+            self.load_edits(&path);
+        }
+    }
+
+    /// The open folder; `None` while the bucket shows.
+    pub fn open_dir(&self) -> Option<&Path> {
+        self.folder.as_ref().filter(|_| !self.bucket_view).map(|f| f.path.as_path())
+    }
+
+    /// The current photo is in the bucket.
+    pub fn in_bucket(&self) -> bool {
+        self.current_path().is_some_and(|p| self.bucket.contains(p))
+    }
+
+    /// The photo at `index` is in the bucket.
+    pub fn in_bucket_at(&self, index: usize) -> bool {
+        self.folder.as_ref().and_then(|f| f.entries.get(index)).is_some_and(|e| self.bucket.contains(&e.path))
     }
 
     /// What zoom depends on: the photo, the view, crop mode and the photo's shape.
@@ -2375,9 +2508,9 @@ impl State {
         let times: HashMap<String, Option<u64>> =
             self.all.iter().map(|e| (e.name.clone(), self.taken[&e.path])).collect();
         if times != self.taken_cached {
-            if let (Some(root), Some(f)) = (&self.taken_cache, &self.folder) {
+            if let (Some(root), Some(f)) = (&self.taken_cache, self.open_dir()) {
                 // Only the next visit's first order depends on it: an error is no matter.
-                let _ = taken::save_cache(&taken::cache_file(root, &f.path), &times);
+                let _ = taken::save_cache(&taken::cache_file(root, f), &times);
             }
             self.taken_cached = times;
         }
@@ -2484,6 +2617,7 @@ impl State {
 
     pub fn title(&self) -> String {
         match &self.folder {
+            Some(_) if self.bucket_view => "PhotoCruiser: Bucket".into(),
             Some(f) => format!("PhotoCruiser: {}", tilde(&f.path)),
             None => "PhotoCruiser".into(),
         }
@@ -2513,6 +2647,11 @@ impl State {
         }
         if self.rejected() == Some(true) {
             s += " · rejected";
+        }
+        match (self.in_bucket(), self.bucket_view) {
+            (true, false) => s += " · in bucket",
+            (false, true) => s += " · out of the bucket",
+            _ => {}
         }
         match &self.playback {
             Some(p) if !p.ready => s += " · video, starting…",
@@ -2559,7 +2698,8 @@ impl State {
     pub fn position(&self) -> String {
         let i = if self.len() == 0 { 0 } else { self.index + 1 };
         let starred = if self.filtered { " starred" } else { "" };
-        format!("{i} / {}{starred}", self.len())
+        let bucket = if self.bucket_view { " in bucket" } else { "" };
+        format!("{i} / {}{starred}{bucket}", self.len())
     }
 
     /// Machine-readable snapshot (script mode `--dump-state`).
@@ -2572,7 +2712,10 @@ impl State {
             video: self.is_video(),
             played: self.played.iter().map(|p| p.display().to_string()).collect(),
             playback: self.playback.clone(),
-            folder: self.folder.as_ref().map(|f| f.path.display().to_string()),
+            folder: self.open_dir().map(|f| f.display().to_string()),
+            bucket_view: self.bucket_view,
+            bucket: self.bucket.paths.iter().map(|p| p.display().to_string()).collect(),
+            in_bucket: self.in_bucket(),
             count: self.len(),
             index: self.index,
             position: self.position(),
@@ -2661,7 +2804,14 @@ pub struct Dump {
     pub played: Vec<String>,
     /// The video playing in the photo view.
     pub playback: Option<Playback>,
+    /// The open folder (`null` while the bucket shows).
     pub folder: Option<String>,
+    /// The bucket shows in place of a folder.
+    pub bucket_view: bool,
+    /// The bucket's files, in the order they were added.
+    pub bucket: Vec<String>,
+    /// The current photo is in the bucket.
+    pub in_bucket: bool,
     pub count: usize,
     /// 0-based.
     pub index: usize,
@@ -2774,6 +2924,11 @@ fn edits(action: &Action) -> bool {
             | Action::Redo
             | Action::ShowOriginal { on: true }
     )
+}
+
+/// `"s"` unless `n` is 1.
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 /// To 0.1 (a video's position: the dump doesn't churn with every frame).

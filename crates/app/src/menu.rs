@@ -15,6 +15,12 @@ pub enum Item {
     Star,
     Reject,
     StarredOnly,
+    /// The current photo into / out of the bucket.
+    Bucket,
+    ShowBucket,
+    /// Ask for a folder, then copy the bucket into it.
+    CopyBucket,
+    EmptyBucket,
     Crop,
     Save,
     ResetEdits,
@@ -30,7 +36,7 @@ pub enum Item {
 }
 
 /// Top to bottom.
-pub const ITEMS: [Item; 18] = [
+pub const ITEMS: [Item; 22] = [
     Item::OpenFolder,
     Item::Switch,
     Item::OpenInPlayer,
@@ -41,6 +47,10 @@ pub const ITEMS: [Item; 18] = [
     Item::Star,
     Item::Reject,
     Item::StarredOnly,
+    Item::Bucket,
+    Item::ShowBucket,
+    Item::CopyBucket,
+    Item::EmptyBucket,
     Item::Fullscreen,
     Item::Names,
     Item::Tree,
@@ -51,9 +61,17 @@ pub const ITEMS: [Item; 18] = [
     Item::About,
 ];
 
-/// The items shown now: "Open in video player" only on a video.
+/// The items shown now: "Open in video player" only on a video, copying and emptying the
+/// bucket only when it has something.
 pub fn items(s: &State) -> Vec<Item> {
-    ITEMS.into_iter().filter(|i| *i != Item::OpenInPlayer || s.is_video()).collect()
+    ITEMS
+        .into_iter()
+        .filter(|i| match i {
+            Item::OpenInPlayer => s.is_video(),
+            Item::CopyBucket | Item::EmptyBucket => !s.bucket.is_empty(),
+            _ => true,
+        })
+        .collect()
 }
 
 impl Item {
@@ -69,6 +87,11 @@ impl Item {
             Item::Reject => "Reject",
             Item::StarredOnly if s.starred_only => "Show all photos",
             Item::StarredOnly => "Show starred only",
+            Item::Bucket if s.in_bucket() => "Take out of bucket",
+            Item::Bucket => "Put in bucket",
+            Item::ShowBucket => "Show bucket",
+            Item::CopyBucket => "Copy bucket to…",
+            Item::EmptyBucket => "Empty bucket",
             Item::Crop if s.mode == Mode::Crop => "Stop cropping",
             Item::Crop => "Crop",
             Item::Save => "Save",
@@ -97,6 +120,9 @@ impl Item {
             Item::Star => "1",
             Item::Reject => "Shift+X",
             Item::StarredOnly => "Ctrl+1",
+            Item::Bucket => "\\",
+            Item::ShowBucket => "Ctrl+\\",
+            Item::CopyBucket | Item::EmptyBucket => "",
             Item::Crop => "C",
             Item::Save => "Ctrl+S",
             Item::ResetEdits | Item::Revert | Item::OpenInPlayer => "",
@@ -120,6 +146,10 @@ impl Item {
             Item::Star => Action::ToggleStar.into(),
             Item::Reject => Action::ToggleReject.into(),
             Item::StarredOnly => Action::ToggleStarredOnly.into(),
+            Item::Bucket => Action::ToggleBucket.into(),
+            Item::ShowBucket => Action::ShowBucket.into(),
+            Item::CopyBucket => Message::CopyBucketDialog,
+            Item::EmptyBucket => Action::EmptyBucket.into(),
             Item::Crop => Action::ToggleCrop.into(),
             Item::Save => Action::Save.into(),
             Item::ResetEdits => Action::ResetEdits.into(),

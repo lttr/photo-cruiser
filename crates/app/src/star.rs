@@ -1,4 +1,5 @@
-//! The star of a photo to keep, the mark of a rejected one and the play button of a video:
+//! The star of a photo to keep, the mark of a rejected one, the mark of one in the bucket
+//! and the play button of a video:
 //! images drawn once here,
 //! antialiased (the app turns the renderer's antialiasing off) and independent of the
 //! font's glyphs.
@@ -109,6 +110,39 @@ fn reject_handle() -> Handle {
 /// The mark of a rejected photo, `side` units wide and high.
 pub fn rejected<'a>(side: u16) -> Element<'a, Message> {
     badge(reject_handle(), side)
+}
+
+/// Blue, for a photo in the bucket.
+const BUCKET: [u8; 3] = [38, 139, 210];
+
+fn bucket_handle() -> Handle {
+    static BUCKET_MARK: OnceLock<Handle> = OnceLock::new();
+    BUCKET_MARK
+        .get_or_init(|| {
+            // A blue disc with a dark rim and a white bucket: a trapezoid, wider at the top,
+            // with a rim across it.
+            let (r, rim) = (0.46, 0.035);
+            let (top, bottom, top_half, bottom_half, lip) = (0.32, 0.74, 0.25, 0.17, 0.07);
+            draw(|x, y| {
+                let d = ((x - 0.5).powi(2) + (y - 0.5).powi(2)).sqrt();
+                let t = (y - top) / (bottom - top);
+                let half = top_half + (bottom_half - top_half) * t;
+                let in_bucket = (top..=bottom).contains(&y) && (x - 0.5).abs() <= half;
+                let lip_band = y >= top - 0.03 && y <= top + lip && (x - 0.5).abs() <= top_half + 0.04;
+                match d {
+                    d if d <= r - rim && (in_bucket || lip_band) => Some([255, 255, 255]),
+                    d if d <= r - rim => Some(BUCKET),
+                    d if d <= r => Some(RIM),
+                    _ => None,
+                }
+            })
+        })
+        .clone()
+}
+
+/// The mark of a photo in the bucket, `side` units wide and high.
+pub fn bucket<'a>(side: u16) -> Element<'a, Message> {
+    badge(bucket_handle(), side)
 }
 
 fn play_handle() -> Handle {

@@ -500,6 +500,7 @@ fn bare_harness() -> Harness<impl Program<Message = Message, State = app::App>> 
         script: None,
         settings: None,
         cache: None,
+        bucket: None,
     };
     Harness::new(app::application(cfg))
 }
@@ -1156,6 +1157,7 @@ fn layout_and_names_remembered_in_settings_panels_not() {
             script: None,
             settings: Some(path.clone()),
             cache: None,
+            bucket: None,
         };
         Harness::new(app::application(cfg))
     };
@@ -1736,6 +1738,7 @@ fn failed_save_dot_in_grid() {
         script: None,
         settings: None,
         cache: None,
+        bucket: None,
     };
     let mut h = Harness::new(app::application(cfg));
     h.keys(Key::Named(Named::Enter), 1);
@@ -2457,7 +2460,7 @@ fn original_key_and_button_held() {
     let photo = Modes::default();
     let on =
         |k: &str, m| key_message(&Key::Character(k.into()), &Key::Character(k.into()), Modifiers::empty(), m);
-    for k in ["o", "O", "\\"] {
+    for k in ["o", "O"] {
         assert!(matches!(on(k, photo), Some(Message::Action(Action::ShowOriginal { on: true }))), "{k}");
     }
     assert!(
@@ -2992,6 +2995,7 @@ fn folder_tree_in_the_window() {
         script: None,
         settings: None,
         cache: None,
+        bucket: None,
     };
     let mut h = Harness::new(app::application(cfg));
     assert!(h.bounds("tree-panel").is_none(), "hidden at start");
@@ -3270,6 +3274,7 @@ fn play_button_click_plays_the_video() {
         script: None,
         settings: None,
         cache: None,
+        bucket: None,
     };
     let mut h = Harness::new(app::application(cfg));
     // Into the photo view by the photo, then back to the video.
@@ -3293,4 +3298,97 @@ fn play_button_click_plays_the_video() {
     h.keys(Key::Named(Named::ArrowRight), 1);
     h.until("stopped", |h| h.status().starts_with("2 / 3") && !h.status().contains("video"));
     assert!(h.bounds("video-bar").is_none());
+}
+
+#[test]
+fn update_bucket_across_folders_shown_and_copied() {
+    let root = fixtures();
+    let mut s = opened(&root);
+    let img2 = root.join("img2.jpg");
+    let at =
+        |s: &State, p: &Path| s.folder.as_ref().unwrap().entries.iter().position(|e| e.path == p).unwrap();
+    s.apply(&Action::Goto { index: at(&s, &img2) });
+    s.apply(&Action::ToggleBucket);
+    assert!(s.in_bucket() && s.status().contains("in bucket"), "{}", s.status());
+    // Another folder: a video goes in too.
+    s.apply(&Action::Open { path: root.join("video") });
+    settle(&mut s);
+    let clip = root.join("video").join("clip.mp4");
+    s.apply(&Action::Goto { index: at(&s, &clip) });
+    s.apply(&Action::ToggleBucket);
+    assert_eq!(s.bucket.paths, [img2.clone(), clip.clone()]);
+    // In and out again: out.
+    s.apply(&Action::Goto { index: 0 });
+    s.apply(&Action::ToggleBucket);
+    s.apply(&Action::ToggleBucket);
+    assert_eq!(s.bucket.len(), 2);
+
+    s.apply(&Action::ShowBucket);
+    settle(&mut s);
+    assert!(s.bucket_view && s.view == View::Grid);
+    assert_eq!(s.title(), "PhotoCruiser: Bucket");
+    let mut listed: Vec<_> = s.folder.as_ref().unwrap().entries.iter().map(|e| e.path.clone()).collect();
+    listed.sort();
+    assert_eq!(listed, [img2.clone(), clip.clone()]);
+    assert_eq!(s.position(), format!("{} / 2 in bucket", s.index + 1));
+    assert!(s.dump(None, None).folder.is_none());
+
+    // Taken out while the bucket shows: still listed until it is shown again.
+    s.apply(&Action::Goto { index: 0 });
+    s.apply(&Action::ToggleBucket);
+    assert!(s.status().contains("out of the bucket"), "{}", s.status());
+    assert_eq!((s.len(), s.bucket.len()), (2, 1));
+    s.apply(&Action::ToggleBucket);
+
+    // Copied, after an edit of a photo in the bucket is saved: the copy has it.
+    s.apply(&Action::Goto { index: at(&s, &img2) });
+    s.apply(&Action::ShowPhoto { index: None });
+    settle(&mut s);
+    let (w, h) = image::image_dimensions(&img2).unwrap();
+    assert_ne!(w, h);
+    s.apply(&Action::RotateRight);
+    let out = tempfile::tempdir().unwrap();
+    let to = out.path().join("picked");
+    s.apply(&Action::CopyBucket { to: to.clone() });
+    settle(&mut s);
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+    let copied = image::image_dimensions(to.join("img2.jpg")).unwrap();
+    assert_eq!(copied, (h, w), "the saved file, turned");
+    assert!(to.join("clip.mp4").is_file());
+    assert!(s.status().contains("copied 2 files to"), "{}", s.status());
+    // Again: nothing new.
+    s.apply(&Action::CopyBucket { to: to.clone() });
+    settle(&mut s);
+    assert!(
+        s.status().contains("copied 0 files") && s.status().contains("2 there already"),
+        "{}",
+        s.status()
+    );
+
+    // Opening a folder leaves the bucket view; emptying keeps the files.
+    s.apply(&Action::Open { path: root.clone() });
+    settle(&mut s);
+    assert!(!s.bucket_view && s.title() != "PhotoCruiser: Bucket");
+    s.apply(&Action::EmptyBucket);
+    assert!(s.bucket.is_empty() && img2.is_file());
+    s.apply(&Action::ShowBucket);
+    assert_eq!(s.len(), 0);
+    assert!(s.apply(&Action::CopyBucket { to }) == Effect::None && !s.errors.is_empty());
+}
+
+#[test]
+fn bucket_keys() {
+    use crate::crop_overlay::{key_message, physical_message};
+    use iced::keyboard::Modifiers;
+    use iced::keyboard::key::{Code, Physical};
+    let typed = |mods| {
+        key_message(&Key::Character("\\".into()), &Key::Character("\\".into()), mods, Modes::default())
+    };
+    assert!(matches!(typed(Modifiers::empty()), Some(Message::Action(Action::ToggleBucket))));
+    assert!(matches!(typed(Modifiers::CTRL), Some(Message::Action(Action::ShowBucket))));
+    let grid = Modes { grid: true, ..Modes::default() };
+    let at = |mods, m| physical_message(&Physical::Code(Code::Backslash), mods, m);
+    assert!(matches!(at(Modifiers::empty(), grid), Some(Some(Message::Action(Action::ToggleBucket)))));
+    assert!(matches!(at(Modifiers::CTRL, grid), Some(Some(Message::Action(Action::ShowBucket)))));
+    assert!(matches!(at(Modifiers::empty(), Modes { palette: true, ..grid }), Some(None)));
 }

@@ -130,7 +130,7 @@ pub enum Action {
     /// Warmth 0, Dehaze 0, Shadows & highlights 0, Local contrast 100%, Contrast 1, Colour 0, Sharpen 0, Vignette 0, Straighten 0° (`0`, footer "No change", palette): one undoable step.
     NeutralAdjust,
     /// Show the photo's original, without any edits (uncropped, unturned), while it is held
-    /// (`O` or `\` down / up, the footer's Original button). Any other action ends it.
+    /// (`O` down / up, the footer's Original button). Any other action ends it.
     /// Photo view only, not in crop mode.
     ShowOriginal {
         on: bool,
@@ -176,6 +176,22 @@ pub enum Action {
     /// Show only the starred photos / all photos again (`Ctrl+1`, menu). Waits until every
     /// photo's star is read. Off whenever a folder is opened.
     ToggleStarredOnly,
+    /// Put the current photo or video into the bucket, or take it out (`\`, menu): a pick
+    /// across folders ([`photo_cruiser_core::bucket`]), kept between runs. It stays current.
+    ToggleBucket,
+    /// Show the bucket's photos and videos in the grid, in place of a folder (`Ctrl+\`,
+    /// menu). Browsing, starring and editing work as in a folder; one taken out of the
+    /// bucket stays listed until the bucket is shown again. Opening a folder leaves it.
+    ShowBucket,
+    /// Copy every file in the bucket into the folder `to` (created if missing), after the
+    /// saves queued before (menu "Copy bucket to…" asks for the folder). Byte for byte,
+    /// with the file time and a star sidecar; a file already there is skipped, another of
+    /// the same name gets ` (2)`. The bucket stays as it is.
+    CopyBucket {
+        to: PathBuf,
+    },
+    /// Take everything out of the bucket (menu). The files stay where they are.
+    EmptyBucket,
     /// Show/hide the edits panel on the right: the current photo's edits, in order
     /// (`Shift+E`, menu). Closed at every start.
     ToggleEditsPanel,
@@ -334,7 +350,8 @@ mod tests {
                 {"action":"tree_open"},{"action":"tree_open","index":1},{"action":"leave_tree"},{"action":"focus_tree"},
                 {"action":"toggle_pause"},{"action":"seek","by":-5},{"action":"seek_to","at":2.5},{"action":"toggle_mute"},
                 {"action":"open_in_player"},{"action":"video_progress","position":1.2,"duration":3},{"action":"video_ended"},
-                {"action":"video_failed","reason":"no decoder"}]"#,
+                {"action":"video_failed","reason":"no decoder"},{"action":"toggle_bucket"},{"action":"show_bucket"},
+                {"action":"copy_bucket","to":"/tmp/out"},{"action":"empty_bucket"}]"#,
         )
         .unwrap();
         assert_eq!(steps[1], Action::Goto { index: 2 });
@@ -383,7 +400,10 @@ mod tests {
         assert_eq!((&steps[86], &steps[88]), (&Action::SeekTo { at: 2.5 }, &Action::OpenInPlayer));
         assert_eq!(steps[89], Action::VideoProgress { position: 1.2, duration: 3.0 });
         assert_eq!(steps[91], Action::VideoFailed { reason: "no decoder".into() });
-        assert_eq!(steps.len(), 92);
+        assert_eq!((&steps[92], &steps[93]), (&Action::ToggleBucket, &Action::ShowBucket));
+        assert_eq!(steps[94], Action::CopyBucket { to: "/tmp/out".into() });
+        assert_eq!(steps[95], Action::EmptyBucket);
+        assert_eq!(steps.len(), 96);
         let json = serde_json::to_string(&Action::SetCrop(Rect::new(1.0, 2.0, 3.0, 4.0))).unwrap();
         assert_eq!(json, r#"{"action":"set_crop","x":1.0,"y":2.0,"w":3.0,"h":4.0}"#);
         assert!(parse_script(r#"[{"action":"jump"}]"#).is_err());

@@ -71,6 +71,11 @@ pub fn commands(s: &State) -> Vec<Command> {
             false => cmd("Full screen", "F", Action::ToggleFullscreen),
         },
     ];
+    c.push(cmd("Show bucket", "Ctrl+\\", Action::ShowBucket));
+    if !s.bucket.is_empty() {
+        c.push(cmd("Copy bucket to…", "", Message::CopyBucketDialog));
+        c.push(cmd("Empty bucket", "", Action::EmptyBucket));
+    }
     if !s.all.is_empty() {
         let label = if s.starred_only { "Show all photos" } else { "Show starred only" };
         c.push(cmd(label, "Ctrl+1", Action::ToggleStarredOnly));
@@ -81,6 +86,8 @@ pub fn commands(s: &State) -> Vec<Command> {
         c.push(cmd(label, "1", Action::ToggleStar));
         let label = if s.rejected() == Some(true) { "Remove reject" } else { "Reject" };
         c.push(cmd(label, "Shift+X", Action::ToggleReject));
+        let label = if s.in_bucket() { "Take out of bucket" } else { "Put in bucket" };
+        c.push(cmd(label, "\\", Action::ToggleBucket));
         let (first, last) = (s.index == 0, s.index + 1 == n);
         if !first {
             c.push(cmd("First photo", "Home", Action::First));

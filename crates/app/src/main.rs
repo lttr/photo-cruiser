@@ -84,6 +84,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     } else {
         cfg.settings = settings::default_path();
         cfg.cache = photo_cruiser_core::taken::default_cache_root();
+        cfg.bucket = photo_cruiser_core::bucket::default_file();
     }
     Ok(Args { cfg, timeout })
 }

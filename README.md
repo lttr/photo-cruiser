@@ -86,6 +86,10 @@ pcr export IMG.HEIC -o hero.jpg --max-side 1920 --quality 80
 
 Measurements behind these choices: `.aiwork/2026-11-17_batch-export/research.md`.
 
+### The bucket
+
+For a pick across folders, as they are: `\` puts the photo or video on screen into the bucket (a blue mark), `Ctrl+\` shows the bucket like a folder, and the menu's "Copy bucket to…" copies every file in it into one folder. The copies are byte for byte with their file time and star (saved edits are in the file already). A file already there is skipped, so copying again only adds what is new; another file of the same name becomes `IMG_1234 (2).JPG`. The bucket is kept between runs in `~/.local/state/photo-cruiser/bucket.json`, and `pcr bucket` lists, adds to, copies and empties it.
+
 ## Install
 
 ```sh
@@ -110,11 +114,13 @@ The app lists every shortcut under `?` (or F1); Ctrl+K finds any action by name.
 | Esc | Close menu, cancel the tool, drop the crop selection, zoom out, back to the grid, leave full screen |
 | 1 | Star on / off: a photo to keep |
 | Ctrl+1 | Only the starred photos / all photos, in every folder until switched back |
+| `\` | Bucket on / off: pick photos and videos from any folders |
+| Ctrl+`\` | Show the bucket (the menu copies it all into a folder) |
 | C, Q, A, W, M, E, T, D, B, S, P, V | Crop and the tools, see [Editing](#editing) |
 | Shift+R / Shift+L | Turn right / left |
 | Ctrl+Z, u / Ctrl+Shift+Z, Ctrl+Y | Undo / redo |
 | Ctrl+S | Save now (leaving a photo saves it) |
-| O, `\` (hold) | Show the original photo, without edits |
+| O (hold) | Show the original photo, without edits |
 | + / -, wheel | Zoom in / out (drag to move around) |
 | Shift+1, double-click | Zoom: whole photo / actual pixels |
 | F, F11 | Full screen on / off |

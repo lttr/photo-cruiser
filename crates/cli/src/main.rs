@@ -15,6 +15,7 @@ mod skill;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use photo_cruiser_core::adjust;
+use photo_cruiser_core::bucket::{self, Bucket};
 use photo_cruiser_core::catalog;
 use photo_cruiser_core::export::{self, OutFormat};
 use photo_cruiser_core::export_batch;
@@ -174,6 +175,15 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The bucket: photos and videos picked from any folders (`\` in the app), kept in
+    /// `$XDG_STATE_HOME/photo-cruiser/bucket.json` (else `~/.local/state/…`), shared with
+    /// the app. Without a subcommand: list it, in the order added.
+    Bucket {
+        #[command(subcommand)]
+        action: Option<BucketCmd>,
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Launch the GUI (`photo-cruiser` next to this binary); further args are passed through.
     App {
         dir: PathBuf,
@@ -189,6 +199,30 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BucketCmd {
+    /// Put files into the bucket (ones in it already stay where they are).
+    Add {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Take files out of the bucket (the files stay).
+    Remove {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// Copy every file in the bucket into a folder (created if missing): byte for byte,
+    /// with the file time and a star sidecar. Never overwrites: a file already there with
+    /// the same content is skipped, another of the same name gets ` (2)`. Exit code 4 if
+    /// some failed (the others are copied).
+    Copy {
+        #[arg(short, long, value_name = "DIR")]
+        output: PathBuf,
+    },
+    /// Take everything out of the bucket (the files stay).
+    Empty,
 }
 
 /// A failure with its exit code and machine-readable kind.
@@ -255,7 +289,8 @@ fn main() -> ExitCode {
         | Cmd::Edits { json, .. }
         | Cmd::Save { json, .. }
         | Cmd::Revert { json, .. }
-        | Cmd::Skill { json, .. } => *json,
+        | Cmd::Skill { json, .. }
+        | Cmd::Bucket { json, .. } => *json,
         Cmd::App { .. } => false,
     };
     match run(cli.cmd) {
@@ -326,6 +361,7 @@ fn run(cmd: Cmd) -> Result<ExitCode, Fail> {
         }
         Cmd::Revert { file, json } => print_report(&store::revert(&file)?, json),
         Cmd::App { dir, args } => return app(&dir, &args),
+        Cmd::Bucket { action, json } => return bucket_cmd(action, json),
         Cmd::Skill { output, json } => write_skill(output.as_deref(), json)?,
     }
     Ok(ExitCode::SUCCESS)
@@ -593,6 +629,67 @@ fn star(files: &[PathBuf], rating: i8, json: bool) -> Result<(), Fail> {
         print_json(&json!({ "photos": out }));
     }
     Ok(())
+}
+
+fn bucket_cmd(action: Option<BucketCmd>, json: bool) -> Result<ExitCode, Fail> {
+    let file = bucket::default_file().ok_or_else(|| Fail::new(2, "io", "no home folder for the bucket"))?;
+    let mut b = Bucket::load(&file)?;
+    let full = |p: &Path| p.canonicalize().map_err(|e| Fail::from(Error::io(p, e)));
+    let mut code = ExitCode::SUCCESS;
+    match action {
+        None => {}
+        Some(BucketCmd::Add { files }) => {
+            for f in &files {
+                let f = full(f)?;
+                if !b.contains(&f) {
+                    b.toggle(&f);
+                }
+            }
+            b.save(&file)?;
+        }
+        Some(BucketCmd::Remove { files }) => {
+            for f in &files {
+                let f = f.canonicalize().unwrap_or_else(|_| f.clone());
+                if b.contains(&f) {
+                    b.toggle(&f);
+                }
+            }
+            b.save(&file)?;
+        }
+        Some(BucketCmd::Empty) => {
+            b = Bucket::default();
+            b.save(&file)?;
+        }
+        Some(BucketCmd::Copy { output }) => {
+            let r = bucket::copy(&b.paths, &output)?;
+            for (p, e) in &r.failed {
+                eprintln!("pcr: cannot copy {}: {e}", p.display());
+            }
+            if !r.failed.is_empty() {
+                code = ExitCode::from(4);
+            }
+            if json {
+                print_json(&r);
+            } else {
+                println!(
+                    "copied {} to {}, {} there already, {} failed",
+                    r.copied.len(),
+                    output.display(),
+                    r.present.len(),
+                    r.failed.len()
+                );
+            }
+            return Ok(code);
+        }
+    }
+    if json {
+        print_json(&json!({ "file": file, "count": b.len(), "paths": b.paths }));
+    } else {
+        for p in &b.paths {
+            println!("{}", p.display());
+        }
+    }
+    Ok(code)
 }
 
 fn print_report(r: &store::SaveReport, json: bool) {

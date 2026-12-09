@@ -13,6 +13,7 @@ use crate::video_player::Player;
 use crate::{menu, palette, theme, view};
 use iced::widget::operation::AbsoluteOffset;
 use iced::{Subscription, Task, window};
+use photo_cruiser_core::bucket::Bucket;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -42,6 +43,9 @@ pub struct Config {
     pub settings: Option<PathBuf>,
     /// The cache folder (times taken, [`photo_cruiser_core::taken`]); the interactive app only.
     pub cache: Option<PathBuf>,
+    /// The bucket file to start from and keep up to date ([`photo_cruiser_core::bucket`];
+    /// `None`: an empty bucket, nothing saved).
+    pub bucket: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -53,6 +57,7 @@ impl Default for Config {
             script: None,
             settings: None,
             cache: None,
+            bucket: None,
         }
     }
 }
@@ -97,6 +102,8 @@ pub struct App {
     resumed: Option<PathBuf>,
     /// The settings file and what it holds.
     settings: Option<(PathBuf, Settings)>,
+    /// The bucket file and what it holds.
+    bucket: Option<(PathBuf, Bucket)>,
     /// The app icon, shown in the About panel.
     pub icon: iced::widget::image::Handle,
     /// The main image last asked to be put on the GPU.
@@ -125,12 +132,23 @@ impl App {
             allocation: None,
             original_allocation: None,
             settings,
+            bucket: None,
             icon: {
                 let (w, h, rgba) = icon_rgba();
                 iced::widget::image::Handle::from_rgba(w, h, rgba)
             },
         };
         app.state.taken_cache = cfg.cache;
+        if let Some(path) = cfg.bucket {
+            match Bucket::load(&path) {
+                Ok(b) => {
+                    app.state.bucket = b.clone();
+                    app.bucket = Some((path, b));
+                }
+                // Never written over: it holds a pick the user made.
+                Err(e) => app.state.error(format!("the bucket is not kept this time: {e}")),
+            }
+        }
         if let Some((_, s)) = &app.settings {
             (app.state.layout, app.state.names) = (s.layout, s.names);
         }
@@ -175,6 +193,16 @@ impl App {
                 Task::none()
             }
             Message::FolderPicked(None) => Task::none(),
+            Message::CopyBucketDialog => {
+                (self.state.menu, self.state.help, self.state.about) = (false, false, false);
+                self.state.palette = None;
+                let n = self.state.bucket.len();
+                let title = format!("Copy the bucket's {n} file{} to folder", if n == 1 { "" } else { "s" });
+                let dialog = rfd::AsyncFileDialog::new().set_title(title).pick_folder();
+                return Task::perform(dialog, |h| Message::CopyBucketPicked(h.map(|h| h.path().into())));
+            }
+            Message::CopyBucketPicked(Some(to)) => self.apply(&Action::CopyBucket { to }),
+            Message::CopyBucketPicked(None) => Task::none(),
             Message::CloseRequested => self.apply(&Action::Quit),
             Message::Io(done) => {
                 self.state.finish_io(done);
@@ -287,6 +315,7 @@ impl App {
         self.state.sync_histogram();
         self.write_resume();
         self.write_settings();
+        self.write_bucket();
         let scroll = match self.state.scroll.take() {
             Some(y) => iced::widget::operation::scroll_to("grid", AbsoluteOffset { x: None, y: Some(y) }),
             None => Task::none(),
@@ -327,6 +356,17 @@ impl App {
                 eprintln!("photo-cruiser: cannot save {}: {e}", path.display());
             }
             *saved = now;
+        }
+    }
+
+    /// Save the bucket when it changed.
+    fn write_bucket(&mut self) {
+        let Some((path, saved)) = &mut self.bucket else { return };
+        if self.state.bucket != *saved {
+            if let Err(e) = self.state.bucket.save(path) {
+                eprintln!("photo-cruiser: cannot save the bucket: {e}");
+            }
+            *saved = self.state.bucket.clone();
         }
     }
 
@@ -446,6 +486,9 @@ impl App {
                 crate::state::Io::Save(p, _) => crate::state::IoDone::Saved(p, Err("worker panicked".into())),
                 crate::state::Io::Star(p, _) => {
                     crate::state::IoDone::Starred(p, Err("worker panicked".into()))
+                }
+                crate::state::Io::CopyBucket(_, to) => {
+                    crate::state::IoDone::CopiedBucket(to, Err("worker panicked".into()))
                 }
             }))
         })

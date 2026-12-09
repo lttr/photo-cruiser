@@ -237,6 +237,14 @@ Rules, the same for every input:
   `encoded`, `copied`, `failed`, `bytes`, `source_bytes`; `inputs` (absolute paths), `output`,
   `unreadable` (paths).
 
+The bucket is the user's pick of photos and videos from any folders (`\` in the app), kept between
+runs. `pcr bucket --json` lists it (`paths`, in the order added), `pcr bucket add FILE...` and
+`pcr bucket remove FILE...` change it, `pcr bucket empty` empties it (the files stay).
+`pcr bucket copy -o DIR --json` copies every file in it into DIR byte for byte, with file time and
+star sidecar: `copied` (the new paths), `present` (same file there already, skipped), `failed`
+(exit 4). It never overwrites: another file of the same name gets ` (2)`. "Copy my bucket to X" means
+this, not `pcr export` (which re-encodes).
+
 Open the app on a folder for the user: `pcr app DIR`. It blocks until the window closes, so only run it
 when the user asks to see the photos.
 

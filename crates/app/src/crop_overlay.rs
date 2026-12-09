@@ -173,6 +173,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("1", "Star on / off: a photo to keep"),
     ("Shift+X", "Reject on / off: the odd photo out, left out when the folder is exported"),
     ("Ctrl+1", "Only the starred photos / all photos, in every folder"),
+    ("\\", "Bucket on / off: pick photos and videos from any folders (copy them all from the menu)"),
+    ("Ctrl+\\", "Show the bucket's photos and videos"),
     ("Ctrl+K", "Find an action by name"),
     ("Ctrl+O", "Open folder"),
     (
@@ -200,7 +202,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+S", "Save now (leaving a photo saves it)"),
     ("R", "Crop: next aspect ratio (original, free, 1:1, 3:2, …)"),
     ("X", "Crop: portrait / landscape"),
-    ("O  \\  (hold)", "Show the original colours, without colour edits (crop and turn stay)"),
+    ("O  (hold)", "Show the original colours, without colour edits (crop and turn stay)"),
     ("+  -   wheel", "Zoom in / out (drag to move around)"),
     ("Shift+1   double-click", "Zoom: whole photo / actual pixels"),
     ("F  F11", "Full screen on / off"),
@@ -225,11 +227,23 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
 pub fn physical_message(physical: &Physical, mods: keyboard::Modifiers, m: Modes) -> Option<Option<Message>> {
     match physical {
         Physical::Code(Code::Digit1) => Some(if m.palette || m.input { None } else { one_key(mods, m) }),
+        // Right of `]` on a US layout (also matched by what it types, see [`key_message`]).
+        Physical::Code(Code::Backslash) if !mods.alt() && !mods.logo() && !mods.shift() => {
+            Some((!m.palette && !m.input).then(|| bucket_key(mods)))
+        }
         // Left of `1`: `` ` `` on a US layout, `;` on a Czech one.
         Physical::Code(Code::Backquote) if tree_key(mods) => {
             Some((!m.palette && !m.input).then(|| Action::ToggleTree.into()))
         }
         _ => None,
+    }
+}
+
+/// `\`: the current photo into / out of the bucket; `Ctrl+\`: show the bucket.
+fn bucket_key(mods: keyboard::Modifiers) -> Message {
+    match mods.control() {
+        true => Action::ShowBucket.into(),
+        false => Action::ToggleBucket.into(),
     }
 }
 
@@ -346,6 +360,14 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
             _ => {}
         }
     }
+    // `\` typed, wherever it is on the layout.
+    if let Key::Character(c) = modified
+        && c == "\\"
+        && !mods.alt()
+        && !mods.logo()
+    {
+        return Some(bucket_key(mods));
+    }
     // Symbols and vim keys (g vs G) by what was typed.
     if let (true, Key::Character(c)) = (plain, modified) {
         let action = match c.as_str() {
@@ -362,7 +384,6 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
             "E" => Some(Action::ToggleEditsPanel),
             "X" => Some(Action::ToggleReject),
             "A" if m.tool => Some(Action::AutoAdjust),
-            "\\" if !m.grid && !m.crop => Some(Action::ShowOriginal { on: true }),
             "+" | "=" if !m.grid && !m.crop => Some(Action::ZoomIn),
             "-" if !m.grid && !m.crop => Some(Action::ZoomOut),
             _ => None,
@@ -439,10 +460,10 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
     })
 }
 
-/// A key let go: releasing `O` or `\` ends showing the original; releasing a tool's step
+/// A key let go: releasing `O` ends showing the original; releasing a tool's step
 /// key sets the stepped value.
 pub fn key_release_message(key: &Key, modified: &Key, m: Modes) -> Option<Message> {
-    let original = |k: &Key| matches!(k, Key::Character(c) if c.eq_ignore_ascii_case("o") || c == "\\");
+    let original = |k: &Key| matches!(k, Key::Character(c) if c.eq_ignore_ascii_case("o"));
     let step = matches!(key, Key::Named(Named::ArrowUp | Named::ArrowDown))
         || matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("j") || c.eq_ignore_ascii_case("k"));
     if m.adjusting && step {

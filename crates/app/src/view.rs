@@ -53,6 +53,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         (Some(_), _) if s.filtered && s.len() == 0 => {
             text("No starred photos yet. Ctrl+1 shows all photos.").size(20).into()
         }
+        (Some(_), _) if s.bucket_view && s.len() == 0 => {
+            text("The bucket is empty. \\ on a photo puts it in.").size(20).into()
+        }
         (Some(f), _) if f.is_empty() => text(format!("No images in {}", tilde(&f.path))).size(20).into(),
         (Some(_), _) if s.view == View::Grid => grid(s),
         // A video playing: the player, in place of its poster (that shows while it opens).
@@ -148,6 +151,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
             stack![content, container(badge).id(id)].into()
         }
         None => content.into(),
+    };
+    // In the bucket: its mark, top left.
+    let content: Element<_> = match shown && s.in_bucket() {
+        true => {
+            let badge = container(star::bucket(24)).padding(14).width(Fill).align_left(Fill);
+            stack![content, container(badge).id("bucket")].into()
+        }
+        false => content,
     };
     // In the grid the overlay goes underneath: it only needs the keys, the cells the mouse.
     let mut layers = if grid { stack![overlay, content] } else { stack![content, overlay] };
@@ -403,6 +414,28 @@ fn grid<'a>(s: &'a State) -> Element<'a, Message> {
                     .width(image_w)
                     .height(image_h)
                     .align_right(image_w)
+                    .align_top(image_h);
+                stack![content, badge].into()
+            }
+            false => content,
+        };
+        // In the bucket: its mark on the picture's top left corner.
+        let content: Element<_> = match s.in_bucket_at(i) {
+            true => {
+                let (dx, dy) = match s.thumbs.get(i) {
+                    Some(Ok(p)) if below => {
+                        let (w, h) = (p.source.0.max(1) as f32, p.source.1.max(1) as f32);
+                        let k = (image_w / w).min(image_h / h);
+                        ((image_w - w * k) / 2.0, (image_h - h * k) / 2.0)
+                    }
+                    _ => (0.0, 0.0),
+                };
+                let side = if s.layout == crate::grid::Layout::Small { 18 } else { 22 };
+                let badge = container(star::bucket(side))
+                    .padding(iced::Padding { top: dy + 5.0, left: dx + 5.0, bottom: 0.0, right: 0.0 })
+                    .width(image_w)
+                    .height(image_h)
+                    .align_left(image_w)
                     .align_top(image_h);
                 stack![content, badge].into()
             }

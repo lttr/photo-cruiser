@@ -5,6 +5,7 @@
 //! flight, always for the latest request".
 
 pub mod adjust;
+pub mod bucket;
 pub mod catalog;
 pub mod colour;
 pub mod contrast;

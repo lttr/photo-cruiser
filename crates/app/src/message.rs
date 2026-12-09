@@ -13,6 +13,9 @@ pub enum Message {
     /// `Ctrl+O` / menu: show the folder picker (interactive only, not an `Action`).
     OpenDialog,
     FolderPicked(Option<PathBuf>),
+    /// Menu, palette: ask for the folder to copy the bucket into (interactive only).
+    CopyBucketDialog,
+    CopyBucketPicked(Option<PathBuf>),
     /// Redraw tick while a fade runs or a dragged preview waits to be rendered.
     Frame,
     /// The image with this id is on the GPU (`None`: the upload failed).
