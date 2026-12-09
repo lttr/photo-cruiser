@@ -122,7 +122,9 @@ pcr info "${b:-$f}" --json | jq '{width, height}'
 
 ## Workflows
 
-Inspect a folder (`index` is the 0-based display order, the same as the app's):
+Inspect a folder (`index` is the 0-based display order, the same as the app's: by the time
+taken, EXIF `DateTimeOriginal` or a video's creation time in local time, else the time in the
+file name, else by name; `taken` is that time, `null` if none):
 
 ```bash
 pcr list ~/Photos/trip --probe --json | jq -r '.entries[] | select(.error == null) | .path'

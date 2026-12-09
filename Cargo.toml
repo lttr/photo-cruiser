@@ -19,6 +19,8 @@ jpeg-encoder = "0.7.1"
 mozjpeg-rs = { version = "0.9.2", default-features = false }
 webp = { version = "0.3.1", default-features = false }
 sha2 = "0.10"
+# Dates taken: a video's UTC creation time to local time (the system's time zone).
+jiff = "1"
 trash = "5.2"
 clap = { version = "4.5", features = ["derive"] }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "thread-pool", "x11", "wayland", "canvas", "image-without-codecs", "advanced"] }

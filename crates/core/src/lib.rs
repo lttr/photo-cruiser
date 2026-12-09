@@ -30,6 +30,7 @@ pub mod smooth;
 pub mod source;
 pub mod store;
 pub mod straighten;
+pub mod taken;
 pub mod tones;
 pub mod tree;
 pub mod video;

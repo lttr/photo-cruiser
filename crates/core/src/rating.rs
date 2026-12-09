@@ -33,19 +33,44 @@ pub fn is_rejected(rating: i8) -> bool {
 
 /// The photo's rating (0 if it has none).
 pub fn read(photo: &Path) -> Result<i8> {
-    let embedded = if crate::catalog::is_video(photo) {
-        (None, None)
+    Ok(read_inner(photo, false)?.0)
+}
+
+/// [`read`], and the time the photo was taken ([`crate::taken::read`]), a JPEG's from the
+/// same read of its head.
+pub fn read_with_taken(photo: &Path) -> Result<(i8, Option<u64>)> {
+    read_inner(photo, true)
+}
+
+fn read_inner(photo: &Path, want_taken: bool) -> Result<(i8, Option<u64>)> {
+    let (embedded, taken) = if crate::catalog::is_video(photo) {
+        ((None, None), None)
     } else {
         let _one = one_at_a_time(photo);
         match crate::decode::read_jpeg_head(photo)? {
             Some(head) => {
                 let h = head.parsed();
-                let exif = h.exif.and_then(Exif::parse).and_then(|e| e.number(Ifd::Main, 0x4746));
-                (h.xmp.and_then(|x| xmp_rating(&String::from_utf8_lossy(x))), exif)
+                let exif = h.exif.and_then(Exif::parse);
+                let rating = exif.as_ref().and_then(|e| e.number(Ifd::Main, 0x4746));
+                let taken = Some(exif.as_ref().and_then(crate::taken::from_exif));
+                ((h.xmp.and_then(|x| xmp_rating(&String::from_utf8_lossy(x))), rating), taken)
             }
-            None => (read_webp_xmp(photo)?.and_then(|x| xmp_rating(&String::from_utf8_lossy(&x))), None),
+            None => {
+                ((read_webp_xmp(photo)?.and_then(|x| xmp_rating(&String::from_utf8_lossy(&x))), None), None)
+            }
         }
     };
+    // Not a JPEG: read on its own (outside this file's turn on a share, which it takes too).
+    let taken = match taken {
+        Some(t) => t,
+        None if want_taken => crate::taken::read(photo),
+        None => None,
+    };
+    Ok((rating_of(photo, embedded)?, taken))
+}
+
+/// The rating from the photo's own packet and EXIF rating, else its sidecar.
+fn rating_of(photo: &Path, embedded: (Option<i8>, Option<f64>)) -> Result<i8> {
     if let (Some(r), _) = embedded {
         return Ok(r);
     }

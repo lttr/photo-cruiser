@@ -40,6 +40,8 @@ pub struct Config {
     pub script: Option<ScriptConfig>,
     /// Settings file to start from and keep up to date (`None`: defaults, nothing saved).
     pub settings: Option<PathBuf>,
+    /// The cache folder (times taken, [`photo_cruiser_core::taken`]); the interactive app only.
+    pub cache: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -50,6 +52,7 @@ impl Default for Config {
             transition: DEFAULT_TRANSITION,
             script: None,
             settings: None,
+            cache: None,
         }
     }
 }
@@ -127,6 +130,7 @@ impl App {
                 iced::widget::image::Handle::from_rgba(w, h, rgba)
             },
         };
+        app.state.taken_cache = cfg.cache;
         if let Some((_, s)) = &app.settings {
             (app.state.layout, app.state.names) = (s.layout, s.names);
         }
@@ -407,7 +411,7 @@ impl App {
             let paths = job.paths.clone();
             let n = paths.len();
             Task::perform(on_thread(move || rating_job(&paths)), move |r| {
-                Message::Ratings(job.clone(), r.unwrap_or_else(|| vec![0; n]))
+                Message::Ratings(job.clone(), r.unwrap_or_else(|| vec![(0, None); n]))
             })
         }));
         tasks.extend(std::iter::from_fn(|| self.state.next_size_job()).map(|(job, paths)| {

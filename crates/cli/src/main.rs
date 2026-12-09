@@ -22,9 +22,11 @@ use photo_cruiser_core::info::Field;
 use photo_cruiser_core::rating;
 use photo_cruiser_core::render::{self, RenderOpts};
 use photo_cruiser_core::store::{self, PhotoEdits};
+use photo_cruiser_core::taken;
 use photo_cruiser_core::{EditStack, Error, Folder, Op, Probe, Rect, Tool};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -342,6 +344,8 @@ struct ListEntry<'a> {
     index: usize,
     name: &'a str,
     path: &'a Path,
+    /// What the folder is ordered by: when it was taken, else the time in its name.
+    taken: Option<String>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     probe: Option<ProbeResult>,
 }
@@ -373,16 +377,31 @@ struct InfoJson<'a> {
 }
 
 fn list(dir: &Path, probe: bool, starred: bool, json: bool) -> Result<(), Fail> {
-    let folder = Folder::open(dir)?;
+    let mut folder = Folder::open(dir)?;
+    // The app's order: by the time taken. One read of each file for its time and rating.
+    let read: HashMap<PathBuf, (Option<i8>, Option<u64>)> = folder
+        .entries
+        .iter()
+        .map(|e| {
+            let (rating, taken) = match rating::read_with_taken(&e.path) {
+                Ok((r, t)) => (Some(r), t),
+                Err(_) => (None, taken::read(&e.path)),
+            };
+            (e.path.clone(), (rating, taken))
+        })
+        .collect();
+    catalog::sort_by_taken(&mut folder.entries, |e| read[&e.path].1);
+    let now = taken::now();
     let entries: Vec<ListEntry> = folder
         .entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| !starred || rating::read(&e.path).is_ok_and(rating::is_starred))
+        .filter(|(_, e)| !starred || read[&e.path].0.is_some_and(rating::is_starred))
         .map(|(index, e)| ListEntry {
             index,
             name: &e.name,
             path: &e.path,
+            taken: taken::checked(&e.name, read[&e.path].1, now).map(taken::format),
             probe: probe.then(|| match photo_cruiser_core::probe(&e.path) {
                 Ok(p) => ProbeResult::Ok(p),
                 Err(err) => {

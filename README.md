@@ -8,6 +8,8 @@ Supported formats: JPEG, PNG, GIF, WebP, BMP, and AVIF/HEIC/HEIF through the sys
 
 Videos (MP4, MOV, MKV, WebM, AVI, M4V, 3GP, MTS/M2TS, MPEG, WMV) show among the photos with a play button and their frame at 1 s as the picture. `Enter`, `Space` or a click plays one in place of its picture, with sound: `Space` or a click pauses it, `Shift+→`/`Shift+←` jump 5 s, `M` mutes, and leaving it stops it. "Open in video player" (menu, `Ctrl+K`) hands it to the system's player instead. They take a star or reject (in a `.xmp` sidecar) but no edits, and export copies them unchanged under their own names. The picture and size need `ffmpeg` and `ffprobe` on the `PATH`.
 
+Photos and videos are in the order they were taken: EXIF `DateTimeOriginal` for photos, and for videos their creation time, converted from UTC to local time. A date that is clearly wrong doesn't count: missing, in the future, or days away from a date in the file name (a reset camera clock). Those sort by the time in their name (`IMG20251026104850`, `VID_20251026_104850`, `2025-10-26 10.48.50`), and files without one go last, by name. A folder opens at once and takes this order as soon as the dates are read in the background; they are cached in `~/.cache/photo-cruiser/`, so the next visit opens in order.
+
 ## Principle: fewest steps
 
 Processing photos should take as few steps as possible. Whatever the app can do on its own, it does, instead of asking. For example, edits are saved when you move on to the next photo: there's no "save changes?" prompt and no Save step to remember. Anything done automatically must be undoable; the original photo is always kept.

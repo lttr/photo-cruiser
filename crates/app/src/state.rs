@@ -37,6 +37,7 @@ use photo_cruiser_core::loader::{Job, Kind, Loader, SizeJob, Sizes, ThumbJob, Th
 use photo_cruiser_core::rating;
 use photo_cruiser_core::source::{self, Priority};
 use photo_cruiser_core::store::{self, PhotoEdits, SaveReport};
+use photo_cruiser_core::taken;
 use photo_cruiser_core::tree::{self, Dir, Target, Tree};
 use photo_cruiser_core::video::duration_text;
 use photo_cruiser_core::zoom::{self, Zoom};
@@ -278,17 +279,20 @@ pub fn io_job(io: Io) -> IoDone {
 /// Photos per rating job: small, so a network share answers soon.
 const RATING_CHUNK: usize = 16;
 
-/// Read the ratings of some photos ([`State::next_rating_job`]).
+/// Read the ratings and times taken of some photos ([`State::next_rating_job`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RatingJob {
     pub generation: u64,
     pub paths: Vec<PathBuf>,
 }
 
-/// Read the ratings of a [`RatingJob`]'s photos (blocking); 0 for unreadable ones.
-pub fn rating_job(paths: &[PathBuf]) -> Vec<i8> {
+/// Read the ratings and times taken of a [`RatingJob`]'s photos (blocking); rating 0 for
+/// unreadable ones.
+pub fn rating_job(paths: &[PathBuf]) -> Vec<(i8, Option<u64>)> {
     // Like the sizes: after what shows, on gvfs.
-    source::with_priority(Priority::Low, || paths.iter().map(|p| rating::read(p).unwrap_or(0)).collect())
+    source::with_priority(Priority::Low, || {
+        paths.iter().map(|p| rating::read_with_taken(p).unwrap_or_else(|_| (0, taken::read(p)))).collect()
+    })
 }
 
 /// Decode a grid thumbnail of `path` (blocking).
@@ -502,6 +506,15 @@ pub struct State {
     ratings_generation: u64,
     /// A [`RatingJob`] is running.
     ratings_running: bool,
+    /// When each photo was taken ([`taken::read`]), read with its rating, by path. The
+    /// folder is put in this order once every photo's is read ([`State::sync_order`]).
+    taken: HashMap<PathBuf, Option<u64>>,
+    /// The times taken in the open folder as of the last visit, by name: its order until
+    /// they are read again.
+    taken_cached: HashMap<String, Option<u64>>,
+    /// Where the times taken are kept between runs ([`taken::cache_file`]); the interactive
+    /// app only.
+    pub taken_cache: Option<PathBuf>,
     /// The folder could not be read.
     pub folder_error: Option<String>,
     pub index: usize,
@@ -619,6 +632,9 @@ impl State {
             ratings: HashMap::new(),
             ratings_generation: 0,
             ratings_running: false,
+            taken: HashMap::new(),
+            taken_cached: HashMap::new(),
+            taken_cache: None,
             folder_error: None,
             index: 0,
             loader: Loader::default(),
@@ -1233,6 +1249,7 @@ impl State {
             Action::CancelTool => {
                 if let Some(p) = self.tool.take() {
                     self.change_stack(p.before);
+                    self.sync_order();
                 }
             }
             Action::RotateRight => self.rotate(1),
@@ -1607,7 +1624,10 @@ impl State {
         if let Some(v) = self.tool.as_ref().and_then(|p| p.drag) {
             self.set_adjust(v);
         }
-        self.tool = None;
+        if self.tool.take().is_some() {
+            // An order held back while the tool was open.
+            self.sync_order();
+        }
     }
 
     /// Keep the tool and its preview in step with the photo: close the tool when the
@@ -2111,6 +2131,11 @@ impl State {
         self.ratings.clear();
         self.ratings_generation += 1;
         self.ratings_running = false;
+        self.taken.clear();
+        self.taken_cached = match &self.taken_cache {
+            Some(root) => taken::load_cache(&taken::cache_file(root, &dir)),
+            None => HashMap::new(),
+        };
         self.all.clear();
         self.filtered = false;
         self.view = if file.is_some() { View::Photo } else { View::Grid };
@@ -2122,7 +2147,10 @@ impl State {
         self.index = 0;
         self.folder_error = None;
         match Folder::open(&dir) {
-            Ok(folder) => {
+            Ok(mut folder) => {
+                // The order of the last visit, until the times taken are read again.
+                let cached = &self.taken_cached;
+                catalog::sort_by_taken(&mut folder.entries, |e| cached.get(&e.name).copied().flatten());
                 if let Some(file) = file {
                     self.index = folder.entries.iter().position(|e| e.path == file).unwrap_or(0);
                 }
@@ -2303,7 +2331,8 @@ impl State {
             let at = self.index.min(f.len().saturating_sub(1))..(self.index + 1).min(f.len());
             f.entries[at].iter().chain(&f.entries[v]).collect::<Vec<_>>()
         });
-        let unknown = |e: &&Entry| !self.ratings.contains_key(&e.path);
+        // A rating set by a star key isn't read, but the time taken still is.
+        let unknown = |e: &&Entry| !self.taken.contains_key(&e.path);
         let mut paths: Vec<PathBuf> = Vec::new();
         for e in shown.unwrap_or_default().into_iter().chain(&self.all).filter(unknown) {
             if !paths.contains(&e.path) {
@@ -2320,17 +2349,47 @@ impl State {
         Some(RatingJob { generation: self.ratings_generation, paths })
     }
 
-    /// Ratings read. A rating set meanwhile (the star toggled) stays. Once all are known, a
-    /// waiting filter applies.
-    pub fn finish_ratings(&mut self, job: &RatingJob, results: &[i8]) {
+    /// Ratings and times taken read. A rating set meanwhile (the star toggled) stays. Once
+    /// all are known, the folder takes the order they were taken in, and a waiting filter
+    /// applies.
+    pub fn finish_ratings(&mut self, job: &RatingJob, results: &[(i8, Option<u64>)]) {
         if job.generation != self.ratings_generation {
             return;
         }
         self.ratings_running = false;
-        for (p, r) in job.paths.iter().zip(results) {
+        for (p, (r, t)) in job.paths.iter().zip(results) {
             self.ratings.entry(p.clone()).or_insert(*r);
+            self.taken.insert(p.clone(), *t);
         }
+        self.sync_order();
         self.sync_filter();
+    }
+
+    /// Once every photo's time taken is read: remember the times for the next visit, and
+    /// put the folder in their order ([`catalog::sort_by_taken`]); the current photo stays
+    /// current. Not while a tool is open on a photo: then when it closes.
+    fn sync_order(&mut self) {
+        if self.all.is_empty() || !self.all.iter().all(|e| self.taken.contains_key(&e.path)) {
+            return;
+        }
+        let times: HashMap<String, Option<u64>> =
+            self.all.iter().map(|e| (e.name.clone(), self.taken[&e.path])).collect();
+        if times != self.taken_cached {
+            if let (Some(root), Some(f)) = (&self.taken_cache, &self.folder) {
+                // Only the next visit's first order depends on it: an error is no matter.
+                let _ = taken::save_cache(&taken::cache_file(root, &f.path), &times);
+            }
+            self.taken_cached = times;
+        }
+        if self.tool.is_some() {
+            return;
+        }
+        let mut sorted = self.all.clone();
+        catalog::sort_by_taken(&mut sorted, |e| self.taken[&e.path]);
+        if sorted != self.all {
+            self.all = sorted;
+            self.relist(self.filtered);
+        }
     }
 
     /// Make the folder's list match [`State::starred_only`] (once every rating is known).
@@ -2341,11 +2400,17 @@ impl State {
         if self.filtered == self.starred_only || (self.starred_only && !self.ratings_read()) {
             return;
         }
+        self.relist(self.starred_only);
+    }
+
+    /// List [`State::all`] again, only the starred photos if `filtered`. The current photo
+    /// stays current if it is still listed, else the next one listed is.
+    fn relist(&mut self, filtered: bool) {
         let Some(old) = self.folder.as_ref().map(|f| f.entries.clone()) else { return };
         self.leave();
         self.close_tool();
-        self.filtered = self.starred_only;
-        let entries: Vec<Entry> = match self.starred_only {
+        self.filtered = filtered;
+        let entries: Vec<Entry> = match filtered {
             true => self
                 .all
                 .iter()

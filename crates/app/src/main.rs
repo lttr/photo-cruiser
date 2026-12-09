@@ -83,6 +83,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         cfg.script = Some(script);
     } else {
         cfg.settings = settings::default_path();
+        cfg.cache = photo_cruiser_core::taken::default_cache_root();
     }
     Ok(Args { cfg, timeout })
 }

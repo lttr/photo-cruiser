@@ -50,7 +50,8 @@ fn list_json_schema() {
     let entries = v["entries"].as_array().unwrap();
     for (i, (e, name)) in entries.iter().zip(ORDER).enumerate() {
         let keys: Vec<&str> = e.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, ["index", "name", "path"]);
+        assert_eq!(keys, ["index", "name", "path", "taken"]);
+        assert_eq!(e["taken"], Value::Null, "no dates in the fixtures");
         assert_eq!(e["index"], i);
         assert_eq!(e["name"], name);
         assert!(e["path"].as_str().unwrap().ends_with(name));

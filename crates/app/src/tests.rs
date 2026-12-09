@@ -122,6 +122,76 @@ fn opened(path: &Path) -> State {
     s
 }
 
+/// `jpeg` with EXIF `DateTimeOriginal` `taken` (`2026:08:15 10:00:00`).
+fn with_taken(jpeg: &[u8], taken: &str) -> Vec<u8> {
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend(8u32.to_le_bytes());
+    // IFD0: the pointer to the EXIF IFD, at 26; that one's DateTimeOriginal, at 44.
+    for (tag, typ, count, value) in [(0x8769u16, 4u16, 1u32, 26u32), (0x9003, 2, 20, 44)] {
+        tiff.extend(1u16.to_le_bytes());
+        tiff.extend(tag.to_le_bytes());
+        tiff.extend(typ.to_le_bytes());
+        tiff.extend(count.to_le_bytes());
+        tiff.extend(value.to_le_bytes());
+        tiff.extend(0u32.to_le_bytes());
+    }
+    tiff.extend(taken.as_bytes());
+    tiff.push(0);
+    let mut seg = vec![0xFF, 0xE1];
+    seg.extend(((2 + 6 + tiff.len()) as u16).to_be_bytes());
+    seg.extend(b"Exif\0\0");
+    seg.extend(tiff);
+    [&jpeg[..2], &seg, &jpeg[2..]].concat()
+}
+
+fn listed(s: &State) -> Vec<String> {
+    s.folder.as_ref().unwrap().entries.iter().map(|e| e.name.clone()).collect()
+}
+
+/// A folder takes the order its photos were taken in once the times are read (the current
+/// photo stays current); the next visit starts in that order. A tool open holds it back.
+#[test]
+fn update_order_by_time_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let jpeg = std::fs::read(fixtures().join("img2.jpg")).unwrap();
+    for (name, taken) in [("DSC_0001.jpg", "12"), ("DSC_0002.jpg", "11"), ("DSC_0003.jpg", "10")] {
+        std::fs::write(dir.path().join(name), with_taken(&jpeg, &format!("2026:01:01 {taken}:00:00")))
+            .unwrap();
+    }
+    std::fs::write(dir.path().join("IMG20260101090000.jpg"), &jpeg).unwrap(); // no EXIF: its name
+    std::fs::write(dir.path().join("DSC_0004.jpg"), with_taken(&jpeg, "0000:00:00 00:00:00")).unwrap();
+    let by_name = ["IMG20260101090000.jpg", "DSC_0001.jpg", "DSC_0002.jpg", "DSC_0003.jpg", "DSC_0004.jpg"];
+    let taken = ["IMG20260101090000.jpg", "DSC_0003.jpg", "DSC_0002.jpg", "DSC_0001.jpg", "DSC_0004.jpg"];
+
+    let mut s = State::new(TEST_MAX_SIDE, Duration::ZERO);
+    s.taken_cache = Some(cache.path().to_path_buf());
+    s.apply(&Action::Open { path: dir.path().join("DSC_0001.jpg") });
+    assert_eq!(listed(&s), by_name, "before the times are read: by the time in the name");
+    assert_eq!(s.index, 1);
+    // A tool open holds the order back; closing it applies it.
+    s.apply(&Action::OpenTool { tool: Tool::Exposure });
+    settle(&mut s);
+    assert_eq!(listed(&s), by_name, "not under an open tool");
+    s.apply(&Action::CancelTool);
+    assert_eq!(listed(&s), taken);
+    assert_eq!(s.current_path(), Some(dir.path().join("DSC_0001.jpg").as_path()), "the same photo");
+    assert_eq!(s.index, 3);
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+
+    // The next visit: in that order at once.
+    let mut s = State::new(TEST_MAX_SIDE, Duration::ZERO);
+    s.taken_cache = Some(cache.path().to_path_buf());
+    s.apply(&Action::Open { path: dir.path().into() });
+    assert_eq!(listed(&s), taken, "from the cache");
+    // Without a cache (script mode, tests): by name until read.
+    let mut s = State::new(TEST_MAX_SIDE, Duration::ZERO);
+    s.apply(&Action::Open { path: dir.path().into() });
+    assert_eq!(listed(&s), by_name);
+    settle(&mut s);
+    assert_eq!(listed(&s), taken);
+}
+
 #[test]
 fn update_browse_and_goto_bounds() {
     let mut s = opened(&fixtures());
@@ -429,6 +499,7 @@ fn bare_harness() -> Harness<impl Program<Message = Message, State = app::App>> 
         transition: Duration::ZERO,
         script: None,
         settings: None,
+        cache: None,
     };
     Harness::new(app::application(cfg))
 }
@@ -1084,6 +1155,7 @@ fn layout_and_names_remembered_in_settings_panels_not() {
             transition: Duration::ZERO,
             script: None,
             settings: Some(path.clone()),
+            cache: None,
         };
         Harness::new(app::application(cfg))
     };
@@ -1663,6 +1735,7 @@ fn failed_save_dot_in_grid() {
         transition: Duration::ZERO,
         script: None,
         settings: None,
+        cache: None,
     };
     let mut h = Harness::new(app::application(cfg));
     h.keys(Key::Named(Named::Enter), 1);
@@ -2918,6 +2991,7 @@ fn folder_tree_in_the_window() {
         transition: Duration::ZERO,
         script: None,
         settings: None,
+        cache: None,
     };
     let mut h = Harness::new(app::application(cfg));
     assert!(h.bounds("tree-panel").is_none(), "hidden at start");
@@ -3195,6 +3269,7 @@ fn play_button_click_plays_the_video() {
         transition: Duration::ZERO,
         script: None,
         settings: None,
+        cache: None,
     };
     let mut h = Harness::new(app::application(cfg));
     // Into the photo view by the photo, then back to the video.

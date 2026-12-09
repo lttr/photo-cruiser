@@ -1,5 +1,6 @@
-//! A folder of photos (and videos, which list among them): filtering and ordering by the
-//! time in the file name, else natural ordering.
+//! A folder of photos (and videos, which list among them): filtering, and ordering by the
+//! time taken ([`sort_by_taken`]); listing alone orders by the time in the file name, else
+//! natural ordering.
 
 use crate::Result;
 use crate::source::{LocalDir, Source};
@@ -79,13 +80,33 @@ pub fn is_listed_name(name: &str) -> bool {
 /// the `IMG…` ones. Names without a time follow, in [`natural_cmp`] order; so do ties.
 /// The names alone decide (reading every file's EXIF would make a share slow to open).
 pub fn listing_cmp(a: &str, b: &str) -> Ordering {
-    match (name_time(a), name_time(b)) {
+    time_cmp((a, name_time(a)), (b, name_time(b)))
+}
+
+/// Names by their times (`YYYYMMDDhhmmss`): those with one first, oldest first; then
+/// those without, in [`natural_cmp`] order, which also breaks ties.
+pub fn time_cmp((a, at): (&str, Option<u64>), (b, bt): (&str, Option<u64>)) -> Ordering {
+    match (at, bt) {
         (Some(x), Some(y)) => x.cmp(&y),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
     }
     .then_with(|| natural_cmp(a, b))
+}
+
+/// Put `entries` in the order they were taken: by `taken` (the time the file says, see
+/// [`crate::taken::read`]) where it isn't clearly wrong ([`crate::taken::checked`]), else
+/// by the time in the name, else by name. With no times taken known, this is
+/// [`listing_cmp`] order.
+pub fn sort_by_taken(entries: &mut [Entry], taken: impl Fn(&Entry) -> Option<u64>) {
+    let now = crate::taken::now();
+    let mut keyed: Vec<(Option<u64>, Entry)> =
+        entries.iter().map(|e| (crate::taken::checked(&e.name, taken(e), now), e.clone())).collect();
+    keyed.sort_by(|(x, a), (y, b)| time_cmp((&a.name, *x), (&b.name, *y)));
+    for (slot, (_, e)) in entries.iter_mut().zip(keyed) {
+        *slot = e;
+    }
 }
 
 /// The date and time in a file name, as `YYYYMMDDhhmmss` (time 0 if the name has only a
@@ -124,7 +145,7 @@ pub fn name_time(name: &str) -> Option<u64> {
 }
 
 /// `YYYYMMDD[hhmmss…]` from the start of `digits`, checked to be a real date (and time).
-fn date_time(digits: &str) -> Option<u64> {
+pub(crate) fn date_time(digits: &str) -> Option<u64> {
     let num = |r: std::ops::Range<usize>| digits.get(r)?.parse::<u64>().ok();
     let (y, m, d) = (num(0..4)?, num(4..6)?, num(6..8)?);
     if !(1970..=2099).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
@@ -213,6 +234,34 @@ mod tests {
         for none in ["IMG_1234.JPG", "DSC00042.jpg", "a.jpg", "2025 holiday.jpg", "IMG_20251399.jpg"] {
             assert_eq!(t(none), None, "{none}");
         }
+    }
+
+    #[test]
+    fn order_by_time_taken() {
+        let names =
+            ["DSC_0002.JPG", "IMG20260912081918.jpg", "DSC_0001.JPG", "b.png", "a.png", "DSC_0003.JPG"];
+        let mut entries: Vec<Entry> =
+            names.iter().map(|n| Entry { name: n.to_string(), path: PathBuf::from(n) }).collect();
+        let taken = |e: &Entry| match e.name.as_str() {
+            "DSC_0001.JPG" => Some(20260912090000),
+            "DSC_0002.JPG" => Some(20260912070000),
+            // In the future: no time, so by name after those with one.
+            "DSC_0003.JPG" => Some(20990101000000),
+            // Days off the name: the name's time.
+            "IMG20260912081918.jpg" => Some(20200101000000),
+            _ => None,
+        };
+        sort_by_taken(&mut entries, taken);
+        let order: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            order,
+            ["DSC_0002.JPG", "IMG20260912081918.jpg", "DSC_0001.JPG", "a.png", "b.png", "DSC_0003.JPG"]
+        );
+        // With no times known: the listing's order.
+        sort_by_taken(&mut entries, |_| None);
+        let mut by_name = names.to_vec();
+        by_name.sort_by(|a, b| listing_cmp(a, b));
+        assert_eq!(entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), by_name);
     }
 
     #[test]

@@ -19,6 +19,7 @@ jpeg-encoder.workspace = true
 mozjpeg-rs.workspace = true
 webp.workspace = true
 sha2.workspace = true
+jiff.workspace = true
 trash.workspace = true
 
 [dev-dependencies]
