@@ -314,16 +314,16 @@ fn warmth_removes_a_warm_cast() {
 fn shadows_highlights_on_a_backlit_room() {
     let src = decode(&root().join("../../fixtures/adjust/window.jpg")).unwrap();
     let original = render(&src, &EditStack::default(), RenderOpts::default()).unwrap();
-    assert_eq!(Tool::ShadowsHighlights.opening(&original), 0.45);
+    assert_eq!(Tool::ShadowsHighlights.opening(&original), 0.22);
     let mut stack = EditStack::default();
-    stack.set_adjust(Tool::ShadowsHighlights, Some(0.45));
+    stack.set_adjust(Tool::ShadowsHighlights, Some(0.22));
     let out = render(&src, &stack, RenderOpts::default()).unwrap();
     let luma = |img: &RgbaImage, x: u32, y: u32| {
         let p = img.get_pixel(x, y).0;
         (u32::from(p[0]) * 2126 + u32::from(p[1]) * 7152 + u32::from(p[2]) * 722) / 10_000
     };
     let (wall, sky) = ((160, 100), (215, 50));
-    assert!(luma(&out, wall.0, wall.1) > luma(&original, wall.0, wall.1) + 15, "room lifted");
+    assert!(luma(&out, wall.0, wall.1) > luma(&original, wall.0, wall.1) + 8, "room lifted");
     assert!(luma(&out, sky.0, sky.1) + 5 < luma(&original, sky.0, sky.1), "window pulled back");
     // The wall right next to the window is lifted like the wall far from it: no halo.
     let near: u32 = (192..198).map(|x| luma(&out, x, 100)).sum::<u32>() / 6;

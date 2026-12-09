@@ -167,7 +167,7 @@ impl Tool {
     /// The value the tool opens at for `img`: auto exposure brings the average brightness
     /// to middle grey; levels opens at strength 0.5 (it measures the image as it applies; full
     /// strength overdoes the contrast of snow and other bright scenes);
-    /// warmth at grey-world white balance; shadows & highlights at 0.45, darktable's
+    /// warmth at grey-world white balance; shadows & highlights at 0.22, half darktable's
     /// "medium"; dehaze at 0.2, darktable's default; local contrast at 1.25, darktable's
     /// default detail; contrast at 1.2, near sigmoid's "neutral gray" preset (1.22); colour
     /// at 1, the preset as darktable has it. Sharpen at 0.5, darktable's default amount;
@@ -192,7 +192,8 @@ impl Tool {
             Tool::Colour => 1.0,
             // Half: full strength overdoes snow and other bright, low-contrast scenes.
             Tool::Levels => 0.5,
-            Tool::ShadowsHighlights => 0.45,
+            // Half darktable's "medium" (0.45), which overdoes most photos.
+            Tool::ShadowsHighlights => 0.22,
             Tool::Dehaze => 0.2,
             Tool::LocalContrast => 1.25,
             Tool::Contrast => 1.2,

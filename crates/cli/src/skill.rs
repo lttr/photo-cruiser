@@ -69,7 +69,7 @@ fn describe(tool: Tool) -> (&'static str, &'static str) {
             "brightness in EV (stops), linear light × 2^value. Applied after levels.",
         ),
         Tool::ShadowsHighlights => (
-            "0.45",
+            "0.22",
             "lifts dark areas and pulls back bright ones towards middle grey, by area (edge-aware, \
              so detail keeps its contrast), like darktable's tone equalizer \"compress \
              shadows/highlights\": soft 0.25, medium 0.45, strong 0.65. `tones` is accepted too. \

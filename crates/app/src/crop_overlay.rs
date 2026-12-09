@@ -183,7 +183,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("C", "Crop on / off"),
     ("Q", "Straighten: level the horizon, corners cut off (opens at auto)"),
     ("E", "Exposure (opens at auto)"),
-    ("T", "Shadows & highlights: lift shadows, pull back highlights (opens at 0.45)"),
+    ("T", "Shadows & highlights: lift shadows, pull back highlights (opens at 0.22)"),
     ("D", "Local contrast: bring out detail (opens at 125%)"),
     ("B", "Contrast: an S-curve, darker shadows, brighter highlights (opens at 1.2)"),
     ("P", "Sharpen: crisper edges and detail (opens at 0.5)"),

@@ -89,11 +89,11 @@ verify: check
     shot colour "$photos" '.index == 2 and .edits == [{"op":"adjust","tool":"colour","value":1}] and .tool.tool == "colour" and .tool.value == 1 and .tool.opening == 1 and .preview == true and .dirty == true and .errors == []'
     # Warmth on the warm-cast scene: opens cooler (grey-world auto), back to auto after a change.
     shot warmth "$photos/adjust" '.index == 1 and (.edits | length) == 1 and .edits[0].tool == "warmth" and .edits[0].value < -0.5 and .tool.tool == "warmth" and .tool.value == .tool.opening and .preview == true and .dirty == true and .errors == []'
-    # Shadows & highlights on the backlit room: opens at 0.45, back to 0.45 after a change.
-    shot shadows-highlights "$photos/adjust" '.index == 2 and .edits == [{"op":"adjust","tool":"shadows_highlights","value":0.45}] and .tool.tool == "shadows_highlights" and .tool.value == 0.45 and .tool.opening == 0.45 and .preview == true and .dirty == true and .errors == []'
+    # Shadows & highlights on the backlit room: opens at 0.22, back to 0.22 after a change.
+    shot shadows-highlights "$photos/adjust" '.index == 2 and .edits == [{"op":"adjust","tool":"shadows_highlights","value":0.22}] and .tool.tool == "shadows_highlights" and .tool.value == 0.22 and .tool.opening == 0.22 and .preview == true and .dirty == true and .errors == []'
     # Local contrast on the backlit room: opens at 1.25, back to 1.25 after a change; on
     # top of the shadows & highlights the step above saved when it left the photo.
-    shot local-contrast "$photos/adjust" '.index == 2 and .edits == [{"op":"adjust","tool":"shadows_highlights","value":0.45},{"op":"adjust","tool":"local_contrast","value":1.25}] and .tool.tool == "local_contrast" and .tool.value == 1.25 and .tool.opening == 1.25 and .preview == true and .dirty == true and .errors == []'
+    shot local-contrast "$photos/adjust" '.index == 2 and .edits == [{"op":"adjust","tool":"shadows_highlights","value":0.22},{"op":"adjust","tool":"local_contrast","value":1.25}] and .tool.tool == "local_contrast" and .tool.value == 1.25 and .tool.opening == 1.25 and .preview == true and .dirty == true and .errors == []'
     # Contrast on the backlit room: opens at 1.2, back to 1.2 after a change; on top of the
     # edits the steps above saved.
     shot contrast "$photos/adjust" '.index == 2 and (.edits | map(select(.tool == "contrast"))) == [{"op":"adjust","tool":"contrast","value":1.2}] and .tool.tool == "contrast" and .tool.value == 1.2 and .tool.opening == 1.2 and .preview == true and .dirty == true and .errors == []'

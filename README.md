@@ -41,7 +41,7 @@ Each tool is one slider. It opens at a value picked for the photo (auto exposure
 | W | Warmth: white balance, warmer / cooler | auto (grey world) |
 | M | Dehaze: remove haze | 0.2 |
 | E | Exposure | auto (average to middle grey) |
-| T | Shadows & highlights: lift shadows, pull back highlights | 0.45 |
+| T | Shadows & highlights: lift shadows, pull back highlights | 0.22 |
 | D | Local contrast: bring out detail at every scale, like darktable | 125% |
 | B | Contrast: an S-curve, darker shadows, brighter highlights | 1.2 |
 | S | Colour: more in the shadows, less in the highlights | 1× |

@@ -1987,8 +1987,8 @@ fn update_warmth_opens_at_grey_world() {
 }
 
 #[test]
-fn update_shadows_highlights_opens_at_medium() {
-    check_fixed_opening(&fixtures().join("adjust"), 2, Tool::ShadowsHighlights, 0.45, 0.9, 0.65); // window.jpg
+fn update_shadows_highlights_opens_at_half_medium() {
+    check_fixed_opening(&fixtures().join("adjust"), 2, Tool::ShadowsHighlights, 0.22, 0.9, 0.65); // window.jpg
 }
 
 #[test]

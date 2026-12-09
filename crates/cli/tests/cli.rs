@@ -657,9 +657,9 @@ fn shadows_highlights_render_and_save() {
     let out = dir.path().join("out.png").to_string_lossy().into_owned();
     // The dark wall left of the window.
     let pixel = |path: &str| image::open(path).unwrap().into_rgba8().get_pixel(160, 100).0;
-    // No value: 0.45. "tones" works too.
+    // No value: 0.22. "tones" works too.
     let v = json_in(&dir, &["render", photo, "--adjust", "tones", "-o", &out, "--json"], 0);
-    assert_eq!(v["ops"][0], json!({"op": "adjust", "tool": "shadows_highlights", "value": 0.45}));
+    assert_eq!(v["ops"][0], json!({"op": "adjust", "tool": "shadows_highlights", "value": 0.22}));
     let lifted = pixel(&out);
     json_in(&dir, &["render", photo, "-o", &out, "--json"], 0);
     let original = pixel(&out);
@@ -667,7 +667,7 @@ fn shadows_highlights_render_and_save() {
     let v = json_in(&dir, &["render", photo, "--adjust", "shadows_highlights=0", "-o", &out, "--json"], 0);
     assert_eq!(v["ops"].as_array().unwrap().len(), 0, "0 is no step");
 
-    let (rendered, saved) = render_and_save(&dir, photo, &out, "shadows_highlights", 0.45, pixel);
+    let (rendered, saved) = render_and_save(&dir, photo, &out, "shadows_highlights", 0.22, pixel);
     assert_eq!(rendered, lifted);
     assert!(saved.iter().zip(lifted).all(|(s, a)| s.abs_diff(a) <= 6), "{saved:?} vs {lifted:?}");
 }
