@@ -137,7 +137,10 @@ fn videos_list_among_photos_and_show_their_poster() {
 
     let fields = photo_cruiser_core::info::fields(&dir.join("clip.mp4")).unwrap();
     let get = |l: &str| fields.iter().find(|f| f.label == l).map(|f| f.value.clone());
+    assert_eq!(get("Name").as_deref(), Some("clip.mp4"));
     assert_eq!(get("Length").as_deref(), Some("2.0 s"));
+    assert_eq!(get("Frame rate").as_deref(), Some("10 fps"));
+    assert!(get("Bit rate").is_some(), "{fields:?}");
     assert_eq!(get("Size").as_deref(), Some("160 × 120"));
     assert!(get("File").unwrap().starts_with("MP4 · H264 · "), "{fields:?}");
 

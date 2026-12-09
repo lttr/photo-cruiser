@@ -2651,7 +2651,7 @@ fn info_panel_shows_histogram_and_fields() {
     // A click on a field copies its value.
     let at = h.bounds("info-0").unwrap().center();
     h.run(Interaction::Mouse(Mouse::Click { button: Button::Left, target: Some(Target::Point(at)) }));
-    assert!(h.status().ends_with("— copied size"), "{}", h.status());
+    assert!(h.status().ends_with("— copied name"), "{}", h.status());
     // Both panels at once: info on the far right.
     h.keys(Key::Character("E".into()), 1);
     assert!(h.bounds("edits-panel").unwrap().x < h.bounds("info-panel").unwrap().x);

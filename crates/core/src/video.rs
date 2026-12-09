@@ -52,9 +52,102 @@ pub fn info(path: &Path) -> Result<Info> {
     parse_info(&out).ok_or_else(|| Error::decode(path, "no video stream"))
 }
 
+/// What the info panel shows of a video: [`Info`], and from the container's tags and
+/// its audio stream what they say.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Details {
+    pub info: Info,
+    /// Phones write these: `Apple`, `iPhone 13`.
+    pub make: Option<String>,
+    pub model: Option<String>,
+    /// Latitude and longitude in signed decimal degrees (south and west negative).
+    pub location: Option<(f64, f64)>,
+    /// `AAC · stereo · 48 kHz`, if it has sound.
+    pub audio: Option<String>,
+    /// Bits per second of the whole file.
+    pub bit_rate: Option<u64>,
+}
+
+/// [`Info`] and more, for the info panel (one `ffprobe` run over all streams).
+pub fn details(path: &Path) -> Result<Details> {
+    let _one = one_at_a_time(path);
+    let out = run(
+        path,
+        Command::new("ffprobe")
+            .args(["-v", "error", "-of", "json", "-show_entries"])
+            .arg(
+                "stream=codec_type,width,height,codec_name,avg_frame_rate,channels,channel_layout,sample_rate\
+            :stream_side_data=rotation:stream_tags=rotate:format=duration,bit_rate:format_tags",
+            )
+            .arg(path),
+    )?;
+    parse_details(&out).ok_or_else(|| Error::decode(path, "no video stream"))
+}
+
+fn parse_details(json: &[u8]) -> Option<Details> {
+    let info = parse_info(json)?;
+    let v: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let format = v.get("format");
+    let tag = |keys: &[&str]| {
+        let tags = format?.get("tags")?;
+        keys.iter()
+            .find_map(|k| tags.get(*k)?.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let make = tag(&["com.apple.quicktime.make", "com.android.manufacturer", "make"]);
+    let model = tag(&["com.apple.quicktime.model", "com.android.model", "model"]);
+    let location =
+        tag(&["com.apple.quicktime.location.ISO6709", "location", "location-eng"]).and_then(|l| iso6709(&l));
+    let streams = v.get("streams")?.as_array()?;
+    let audio =
+        streams.iter().find(|s| s.get("codec_type").and_then(|t| t.as_str()) == Some("audio")).map(|a| {
+            let codec = a.get("codec_name").and_then(|c| c.as_str()).unwrap_or_default().to_uppercase();
+            let channels = match a.get("channel_layout").and_then(|c| c.as_str()) {
+                Some(l) if !l.is_empty() => l.to_string(),
+                _ => {
+                    a.get("channels").and_then(|c| c.as_u64()).map(|n| format!("{n} ch")).unwrap_or_default()
+                }
+            };
+            let rate = a
+                .get("sample_rate")
+                .and_then(|r| r.as_str()?.parse::<f64>().ok())
+                .filter(|r| *r > 0.0)
+                .map(|r| format!("{} kHz", trim(r / 1000.0)))
+                .unwrap_or_default();
+            let mut parts = vec![codec, channels, rate];
+            parts.retain(|p| !p.is_empty());
+            parts.join(" · ")
+        });
+    let bit_rate = format.and_then(|f| f.get("bit_rate")?.as_str()?.parse().ok()).filter(|b| *b > 0);
+    Some(Details { info, make, model, location, audio, bit_rate })
+}
+
+/// An ISO 6709 position in decimal degrees, as phones write it: `+50.0755+014.4378+250.000/`.
+fn iso6709(s: &str) -> Option<(f64, f64)> {
+    let s = s.trim().trim_end_matches('/');
+    let mut starts = s.char_indices().filter(|(_, c)| *c == '+' || *c == '-').map(|(i, _)| i);
+    let (a, b) = (starts.next()?, starts.next()?);
+    let end = starts.next().unwrap_or(s.len());
+    let (lat, lon): (f64, f64) = (s.get(a..b)?.parse().ok()?, s.get(b..end)?.parse().ok()?);
+    ((a == 0) && lat.abs() <= 90.0 && lon.abs() <= 180.0).then_some((lat, lon))
+}
+
+/// `x` with at most one decimal, without a trailing zero.
+fn trim(x: f64) -> String {
+    let s = format!("{x:.1}");
+    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+}
+
 fn parse_info(json: &[u8]) -> Option<Info> {
     let v: serde_json::Value = serde_json::from_slice(json).ok()?;
-    let s = v.get("streams")?.get(0)?;
+    // The first video stream (with `-select_streams v:0` the only one, without a type).
+    let s = v
+        .get("streams")?
+        .as_array()?
+        .iter()
+        .find(|s| s.get("codec_type").and_then(|t| t.as_str()).is_none_or(|t| t == "video"))?;
     let (w, h) = (s.get("width")?.as_u64()? as u32, s.get("height")?.as_u64()? as u32);
     // Newer FFmpeg reports a display matrix, older a `rotate` tag.
     let side = s.get("side_data_list").and_then(|l| l.as_array()).into_iter().flatten();
@@ -164,6 +257,28 @@ mod tests {
         let vfr = br#"{"streams":[{"width":1,"height":1,"avg_frame_rate":"0/0"}]}"#;
         assert_eq!(parse_info(vfr).map(|i| i.fps), Some(DEFAULT_FPS));
         assert_eq!(parse_info(br#"{"streams":[]}"#), None);
+    }
+
+    #[test]
+    fn details_of_a_phone_clip() {
+        let json = br#"{"streams":[
+            {"codec_type":"audio","codec_name":"aac","channels":2,"channel_layout":"stereo","sample_rate":"48000"},
+            {"codec_type":"video","codec_name":"hevc","width":1920,"height":1080,"avg_frame_rate":"30/1"}],
+            "format":{"duration":"12.5","bit_rate":"15012345","tags":{"com.apple.quicktime.make":"Apple",
+            "com.apple.quicktime.model":"iPhone 13","com.apple.quicktime.location.ISO6709":"+50.0755-014.4378+250.000/"}}}"#;
+        let d = parse_details(json).unwrap();
+        assert_eq!((d.info.width, d.info.codec.as_str(), d.info.fps), (1920, "hevc", 30.0));
+        assert_eq!((d.make.as_deref(), d.model.as_deref()), (Some("Apple"), Some("iPhone 13")));
+        assert_eq!(d.location, Some((50.0755, -14.4378)));
+        assert_eq!(d.audio.as_deref(), Some("AAC · stereo · 48 kHz"));
+        assert_eq!(d.bit_rate, Some(15_012_345));
+        let android = br#"{"streams":[{"codec_type":"video","width":1,"height":1,"codec_name":"h264"},
+            {"codec_type":"audio","codec_name":"aac","channels":1,"sample_rate":"44100"}],
+            "format":{"tags":{"com.android.manufacturer":"Google","com.android.model":"Pixel 8","location":"-33.8568+151.2153/"}}}"#;
+        let d = parse_details(android).unwrap();
+        assert_eq!((d.make.as_deref(), d.location), (Some("Google"), Some((-33.8568, 151.2153))));
+        assert_eq!((d.audio.as_deref(), d.bit_rate), (Some("AAC · 1 ch · 44.1 kHz"), None));
+        assert_eq!((iso6709("nonsense"), iso6709("+95.0+10.0/")), (None, None));
     }
 
     #[test]

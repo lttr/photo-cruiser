@@ -16,9 +16,10 @@ pub struct Field {
     pub link: Option<String>,
 }
 
-/// The photo's fields, in this order, each only if the file has it: Taken, Camera, Lens,
-/// Focal length, Aperture, Shutter, ISO, Exposure comp., Program, Metering, Flash, White
-/// balance, Location, then always Size (after orientation) and File (format and size).
+/// The photo's fields, in this order, each only if the file has it: Name (always), Taken,
+/// Camera, Lens, Focal length, Aperture, Shutter, ISO, Exposure comp., Program, Metering,
+/// Flash, White balance, Location, then always Size (after orientation) and File (format
+/// and size). A video's: [`video_fields`].
 pub fn fields(path: &Path) -> Result<Vec<Field>> {
     if crate::catalog::is_video(path) {
         return video_fields(path);
@@ -27,7 +28,8 @@ pub fn fields(path: &Path) -> Result<Vec<Field>> {
     let bytes = std::fs::metadata(path).map_err(|e| Error::io(path, e))?.len();
     // Unreadable metadata only means fewer fields.
     let exif = crate::decode::metadata(path).ok().and_then(|m| m.exif).and_then(|e| Exif::parse(&e));
-    let mut out = exif.as_ref().map(exif_fields).unwrap_or_default();
+    let mut out = vec![name(path)];
+    out.extend(exif.as_ref().map(exif_fields).unwrap_or_default());
     let mp = probe.width as f64 * probe.height as f64 / 1e6;
     let size = match mp >= 0.1 {
         true => format!("{} × {} · {} MP", probe.width, probe.height, trim(mp, 1)),
@@ -39,22 +41,49 @@ pub fn fields(path: &Path) -> Result<Vec<Field>> {
     Ok(out)
 }
 
-/// A video's length, size and file: `MP4 · H264 · 12.3 MB`.
+fn name(path: &Path) -> Field {
+    let value = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+    Field { label: "Name", value, link: None }
+}
+
+/// A video's fields, each only if the file says: Name (always), Taken, Camera, Length,
+/// Size (always), Frame rate, Audio, Bit rate, Location, File (always, `MP4 · H264 · 12.3 MB`).
 fn video_fields(path: &Path) -> Result<Vec<Field>> {
-    let v = crate::video::info(path)?;
+    let d = crate::video::details(path)?;
+    let v = &d.info;
     let bytes = std::fs::metadata(path).map_err(|e| Error::io(path, e))?.len();
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let container = crate::catalog::extension(&name).unwrap_or_default().to_uppercase();
+    let name = name(path);
+    let container = crate::catalog::extension(&name.value).unwrap_or_default().to_uppercase();
     let mut file = vec![container, v.codec.to_uppercase(), file_size(bytes)];
     file.retain(|s| !s.is_empty());
-    let field = |label, value| Field { label, value, link: None };
-    let mut out = Vec::new();
-    if v.duration > 0.0 {
-        out.push(field("Length", crate::video::duration_text(v.duration)));
+    let mut out = vec![name];
+    let mut push = |label, value: Option<String>| {
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            out.push(Field { label, value, link: None });
+        }
+    };
+    push("Taken", crate::taken::read(path).map(crate::taken::format));
+    push("Camera", camera(d.make.as_deref(), d.model.as_deref()));
+    push("Length", (v.duration > 0.0).then(|| crate::video::duration_text(v.duration)));
+    push("Size", Some(format!("{} × {}", v.width, v.height)));
+    push("Frame rate", Some(format!("{} fps", trim(v.fps, 1))));
+    push("Audio", d.audio.clone());
+    push("Bit rate", d.bit_rate.map(|b| format!("{} Mb/s", trim(b as f64 / 1e6, 1))));
+    if let Some((lat, lon)) = d.location {
+        out.push(location(lat, lon));
     }
-    out.push(field("Size", format!("{} × {}", v.width, v.height)));
-    out.push(field("File", file.join(" · ")));
+    out.push(Field { label: "File", value: file.join(" · "), link: None });
     Ok(out)
+}
+
+/// `50.07553° N, 14.43780° E`, linked to the map.
+fn location(lat: f64, lon: f64) -> Field {
+    let (ns, ew) = (if lat < 0.0 { 'S' } else { 'N' }, if lon < 0.0 { 'W' } else { 'E' });
+    Field {
+        label: "Location",
+        value: format!("{:.5}° {ns}, {:.5}° {ew}", lat.abs(), lon.abs()),
+        link: Some(map_link(lat, lon)),
+    }
 }
 
 /// The EXIF part of [`fields`].
@@ -128,12 +157,7 @@ pub fn exif_fields(x: &Exif) -> Vec<Field> {
         x.number(Ifd::Exif, 0xA403).map(|w| if w == 0.0 { "Auto" } else { "Manual" }.into()),
     );
     if let Some((lat, lon)) = position(x) {
-        let (ns, ew) = (if lat < 0.0 { 'S' } else { 'N' }, if lon < 0.0 { 'W' } else { 'E' });
-        out.push(Field {
-            label: "Location",
-            value: format!("{:.5}° {ns}, {:.5}° {ew}", lat.abs(), lon.abs()),
-            link: Some(map_link(lat, lon)),
-        });
+        out.push(location(lat, lon));
     }
     out
 }
@@ -379,10 +403,11 @@ mod tests {
     fn fields_of_a_file_without_exif() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/img1.png");
         let f = fields(&path).unwrap();
-        assert_eq!(f[0], Field { label: "Size", value: "320 × 240".into(), link: None });
-        assert_eq!(f[1].label, "File");
-        assert!(f[1].value.starts_with("PNG · ") && f[1].value.ends_with(" KB"), "{}", f[1].value);
-        assert_eq!(f.len(), 2);
+        assert_eq!(f[0], Field { label: "Name", value: "img1.png".into(), link: None });
+        assert_eq!(f[1], Field { label: "Size", value: "320 × 240".into(), link: None });
+        assert_eq!(f[2].label, "File");
+        assert!(f[2].value.starts_with("PNG · ") && f[2].value.ends_with(" KB"), "{}", f[2].value);
+        assert_eq!(f.len(), 3);
     }
 
     #[test]
