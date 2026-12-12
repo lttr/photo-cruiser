@@ -258,10 +258,11 @@ fn update_set_crop_clamps_and_modes() {
     assert_eq!(s.crop_pixels(), None);
     assert_eq!(s.errors.len(), 1);
     s.apply(&Action::SetCrop(Rect::new(10.0, 10.0, 50.0, 50.0)));
-    s.apply(&Action::Next); // navigation drops the selection, keeps the mode
-    assert_eq!((s.mode, s.crop_pixels()), (Mode::Crop, None));
+    s.apply(&Action::Next); // navigation drops the selection, keeps the mode, preselects
+    assert_eq!((s.mode, s.crop_pixels()), (Mode::Crop, Some(PixelRect { x: 0, y: 0, w: 320, h: 240 })));
     s.apply(&Action::ToggleCrop);
     assert_eq!(s.mode, Mode::Browse);
+    assert!(s.stack().is_empty(), "applying all of the photo is no crop");
     s.apply(&Action::SetCrop(Rect::new(0.0, 0.0, 5.0, 5.0)));
     s.apply(&Action::ExitCrop);
     assert_eq!((s.mode, s.crop_pixels()), (Mode::Browse, None));
@@ -756,7 +757,7 @@ fn crop_draw_move_resize_dim_and_esc() {
     assert!(h.bounds("menu").is_some(), "menu open");
     let target = Some(Target::Text("Crop".into()));
     h.run(Interaction::Mouse(Mouse::Click { button: Button::Left, target }));
-    assert!(h.status().contains("crop: drag"), "{}", h.status());
+    assert!(h.status().contains("crop 320×240 @ 0,0"), "all of it preselected: {}", h.status());
     assert!(h.bounds("menu").is_none(), "picking an item closes the menu");
     let before = h.snapshot("nocrop");
 
@@ -847,9 +848,9 @@ fn crop_drag_past_edge_is_clamped() {
         Point::new(SIZE.width - 1.0, SIZE.height - 1.0),
     );
     assert_close(parse_crop(&h.status()), [120.0, 160.0, 120.0, 160.0]);
-    // Arrow keys apply the selection; the next photo has none.
+    // Arrow keys apply the selection; the next photo gets all of it preselected.
     h.keys(Key::Named(Named::ArrowLeft), 1);
-    assert!(h.status().contains("(Esc to leave)"), "{}", h.status());
+    assert!(h.status().contains("crop 320×240 @ 0,0"), "{}", h.status());
 }
 
 #[test]
@@ -872,10 +873,10 @@ fn fullscreen_hides_bars_and_keys() {
     // Crop in full screen: its footer shows; Esc leaves crop mode first, then full screen.
     h.keys(Key::Character("c".into()), 1);
     assert!(h.bounds("apply").is_some(), "the crop's footer shows in full screen");
-    let fit = h.fit((320, 240)); // img2.jpg
-    h.drag(Point::new(fit.x, fit.y), Point::new(fit.x + fit.w / 2.0, fit.y + fit.h / 2.0));
+    let fit = h.fit((320, 240)); // img2.jpg, all of it preselected
+    h.drag(Point::new(fit.x, fit.y), Point::new(fit.x + fit.w / 2.0, fit.y + fit.h / 2.0)); // its corner
     h.keys(Key::Named(Named::F11), 1);
-    assert_close(parse_crop(&h.status()), [160.0, 120.0, 0.0, 0.0]);
+    assert_close(parse_crop(&h.status()), [160.0, 120.0, 160.0, 120.0]);
     h.keys(Key::Named(Named::F11), 1);
     h.keys(Key::Named(Named::Escape), 1);
     assert!(h.bounds("menu-button").is_none(), "first Esc only leaves crop mode, and its footer");
@@ -980,7 +981,7 @@ fn menu_keyboard() {
     // Open folder, All photos, Crop: Enter picks it and closes the menu.
     h.keys(Key::Named(Named::ArrowDown), 2);
     h.keys(Key::Named(Named::Enter), 1);
-    assert!(h.bounds("menu").is_none() && h.status().contains("crop: drag"), "{}", h.status());
+    assert!(h.bounds("menu").is_none() && h.status().contains("crop "), "{}", h.status());
 
     // Opened with the mouse: nothing focused until ↓ / ↑, or the mouse is over an item.
     h.click_menu_button();
@@ -1536,11 +1537,20 @@ fn update_draft_applied_on_leaving_dropped_by_esc() {
     s.apply(&Action::SetCrop(Rect::new(0.0, 0.0, 100.0, 100.0)));
     let photo = s.current_path().unwrap().to_path_buf();
     s.apply(&Action::Next);
-    assert_eq!((s.mode, s.crop.selection), (Mode::Crop, None));
+    assert_eq!(
+        (s.mode, s.crop.selection),
+        (Mode::Crop, Some(Rect::new(0.0, 0.0, 240.0, 320.0))),
+        "preselected"
+    );
     settle(&mut s);
     assert_eq!(probe_size(&photo), (100, 100));
+    // A square preselection, left untouched: leaving doesn't apply it.
+    s.apply(&Action::SetAspect { aspect: photo_cruiser_core::crop::Aspect::Ratio { w: 1.0, h: 1.0 } });
+    assert_eq!(s.crop.selection, Some(Rect::new(0.0, 40.0, 240.0, 240.0)));
+    let img3 = s.current_path().unwrap().to_path_buf();
     // Back in crop mode on it: its crop is the selection; Esc keeps the applied crop.
     s.apply(&Action::Prev);
+    assert!(s.edits.get(&img3).is_none_or(|p| p.edits.stack.is_empty()), "not applied");
     assert_eq!(s.crop.selection, Some(Rect::new(0.0, 0.0, 100.0, 100.0)));
     s.apply(&Action::ExitCrop);
     assert_eq!(s.stack().ops, crop_ops(0.0, 0.0, 100.0, 100.0));

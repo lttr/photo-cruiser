@@ -5,6 +5,10 @@
 //! The selection keeps an [`Aspect`] ratio while drawn and resized: the photo's own by
 //! default. Corner drags keep the opposite corner, edge drags the opposite edge (the
 //! other axis grows from the middle).
+//!
+//! Crop mode opens with a selection already made ([`CropTool::preselect`]): the largest
+//! one of the aspect that fits, centred. Until the user changes it, a new aspect makes a
+//! new preselection; after that, the user's selection is reshaped instead.
 
 use crate::geom::{Point, Rect, Size};
 use serde::{Deserialize, Serialize};
@@ -148,6 +152,8 @@ pub struct CropTool {
     pub aspect: Aspect,
     /// The aspect turned the other way (portrait ↔ landscape).
     pub swapped: bool,
+    /// The selection is the preselection, untouched by the user.
+    pub preselected: bool,
 }
 
 impl CropTool {
@@ -155,6 +161,15 @@ impl CropTool {
     pub fn clear(&mut self) {
         self.selection = None;
         self.drag = None;
+        self.preselected = false;
+    }
+
+    /// Select the largest rectangle of the aspect that fits `img`, centred (all of it for a
+    /// free aspect).
+    pub fn preselect(&mut self, img: Size) {
+        self.drag = None;
+        self.selection = largest(img, self.aspect.ratio(img, self.swapped));
+        self.preselected = self.selection.is_some();
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -175,6 +190,9 @@ impl CropTool {
     }
 
     fn reshape(&mut self, img: Size) {
+        if self.preselected {
+            return self.preselect(img);
+        }
         self.drag = None;
         let (Some(s), Some(r)) = (self.selection, self.aspect.ratio(img, self.swapped)) else { return };
         let w = (s.w * s.h * r).sqrt();
@@ -190,6 +208,7 @@ impl CropTool {
     /// clamped, empty → none.
     pub fn set(&mut self, rect: Rect, img: Size) {
         self.drag = None;
+        self.preselected = false;
         let r = rect.clamp_to(img);
         self.selection = (r.w >= 1.0 && r.h >= 1.0).then_some(r);
     }
@@ -199,7 +218,12 @@ impl CropTool {
         let clamp = |p: Point| Point::new(p.x.clamp(0.0, img.width), p.y.clamp(0.0, img.height));
         match kind {
             MouseKind::Press => {
-                let hit = hit(self.selection, p, tol);
+                let mut hit = hit(self.selection, p, tol);
+                // A selection of all of the image can't move: inside it, draw a new one.
+                let whole = self.selection.is_some_and(|s| s.w >= img.width - 0.5 && s.h >= img.height - 0.5);
+                if hit == Hit::Move && whole {
+                    hit = Hit::New;
+                }
                 if hit == Hit::New {
                     if !Rect::with_size(img).expand(tol).contains(p) {
                         return;
@@ -210,6 +234,7 @@ impl CropTool {
             }
             MouseKind::Move | MouseKind::Release => {
                 let Some(drag) = self.drag else { return };
+                self.preselected = false;
                 let (start, pos) = (clamp(drag.start), clamp(p));
                 let ratio = self.aspect.ratio(img, self.swapped);
                 self.selection = Some(match (drag.hit, drag.orig, ratio) {
@@ -263,6 +288,18 @@ impl CropTool {
             }
         }
     }
+}
+
+/// The largest rectangle of ratio `r` (any for `None`) inside `img`, centred; `None` for an
+/// empty image.
+fn largest(img: Size, r: Option<f32>) -> Option<Rect> {
+    if img.width < 1.0 || img.height < 1.0 {
+        return None;
+    }
+    let r = r.unwrap_or(img.width / img.height);
+    let w = img.width.min(img.height * r);
+    let h = (w / r).min(img.height);
+    Some(Rect::new((img.width - w) / 2.0, (img.height - h) / 2.0, w, h))
 }
 
 /// The largest rectangle of ratio `r` with a corner at `anchor`, reaching towards `to`
@@ -409,6 +446,43 @@ mod tests {
         assert_eq!(t.selection, Some(Rect::new(237.5, 0.0, 125.0, 500.0)));
         t.clear();
         assert_eq!((t.aspect, t.swapped), (Aspect::Free, true), "clear keeps the aspect");
+    }
+
+    #[test]
+    fn preselects_the_largest_centred_until_touched() {
+        let mut t = CropTool::default(); // original: all of the 2:1 image
+        t.preselect(IMG);
+        assert_eq!((t.selection, t.preselected), (Some(Rect::with_size(IMG)), true));
+        t.set_aspect(Aspect::Ratio { w: 1.0, h: 1.0 }, IMG);
+        assert_eq!(t.selection, Some(Rect::new(250.0, 0.0, 500.0, 500.0)));
+        t.set_aspect(Aspect::Original, IMG); // back to all of it, not shrunk by the square
+        assert_eq!(t.selection, Some(Rect::with_size(IMG)));
+        t.swap(IMG); // 1:2
+        assert_eq!(t.selection, Some(Rect::new(375.0, 0.0, 250.0, 500.0)));
+        t.set_aspect(Aspect::Free, IMG);
+        assert_eq!(t.selection, Some(Rect::with_size(IMG)));
+
+        // Moved by the user: a new aspect reshapes it (same area and centre).
+        t.set_aspect(Aspect::Ratio { w: 1.0, h: 1.0 }, IMG);
+        t.swapped = false;
+        drag(&mut t, (500.0, 250.0), (300.0, 250.0));
+        assert_eq!((t.selection, t.preselected), (Some(Rect::new(50.0, 0.0, 500.0, 500.0)), false));
+        t.set_aspect(Aspect::Ratio { w: 4.0, h: 1.0 }, IMG);
+        assert_eq!(t.selection, Some(Rect::new(0.0, 125.0, 1000.0, 250.0)));
+
+        // All of the image: a press inside draws a new one; its corners still resize.
+        t.preselect(IMG);
+        drag(&mut t, (900.0, 400.0), (950.0, 450.0));
+        assert_eq!(t.selection, Some(Rect::new(900.0, 400.0, 100.0, 25.0)));
+        t.set_aspect(Aspect::Free, IMG);
+        t.preselect(IMG);
+        drag(&mut t, (1000.0, 500.0), (600.0, 300.0));
+        assert_eq!(t.selection, Some(Rect::new(0.0, 0.0, 600.0, 300.0)));
+
+        t.clear();
+        assert!(!t.preselected);
+        t.preselect(Size::new(0.0, 0.0));
+        assert_eq!((t.selection, t.preselected), (None, false), "nothing to select");
     }
 
     #[test]

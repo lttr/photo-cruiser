@@ -1196,9 +1196,7 @@ impl State {
             Action::ToggleCrop => {
                 self.view = View::Photo;
                 self.mode = Mode::Crop;
-                self.crop.clear();
-                // The whole original shows, with the applied crop selected.
-                self.crop.selection = self.crop_selection();
+                self.select_crop();
             }
             Action::ApplyCrop => self.apply_crop(),
             Action::Undo | Action::Redo => {
@@ -1445,9 +1443,9 @@ impl State {
                 self.mode = Mode::Browse;
                 self.crop.clear();
             }
-            Action::SetAspect { aspect } => self.crop.set_aspect(*aspect, self.image_size()),
-            Action::NextAspect => self.crop.set_aspect(self.crop.aspect.next(), self.image_size()),
-            Action::SwapAspect => self.crop.swap(self.image_size()),
+            Action::SetAspect { aspect } => self.crop.set_aspect(*aspect, self.crop_space()),
+            Action::NextAspect => self.crop.set_aspect(self.crop.aspect.next(), self.crop_space()),
+            Action::SwapAspect => self.crop.swap(self.crop_space()),
             Action::ToggleFullscreen => {
                 self.fullscreen = !self.fullscreen;
                 return Effect::Fullscreen(self.fullscreen);
@@ -1597,6 +1595,25 @@ impl State {
         Some((p.width, p.height).into())
     }
 
+    /// The whole original shows in crop mode, with the applied crop selected, else the
+    /// preselection.
+    fn select_crop(&mut self) {
+        self.crop.clear();
+        self.crop.selection = self.crop_selection();
+        if self.crop.selection.is_none() {
+            self.crop.preselect(self.crop_space());
+        }
+    }
+
+    /// The size of the space crop selections are in: the current photo's turned original
+    /// (zero without a photo).
+    fn crop_space(&self) -> Size {
+        match self.original_size() {
+            Some(size) => size.rotate(self.stack().rotation()),
+            None => self.image_size(),
+        }
+    }
+
     /// The current photo's crop as a selection on its turned original.
     fn crop_selection(&self) -> Option<Rect> {
         let stack = self.stack();
@@ -1615,18 +1632,37 @@ impl State {
         }
     }
 
-    /// Make the draft selection the current photo's crop.
+    /// Leave crop mode for something else (a tool): like [`State::apply_crop`], but an
+    /// untouched preselection isn't applied.
+    fn leave_crop(&mut self) {
+        if self.mode == Mode::Crop {
+            self.leave_draft();
+            self.mode = Mode::Browse;
+            self.crop.clear();
+        }
+    }
+
+    /// Make the draft selection the current photo's crop; a selection of the whole photo
+    /// removes the crop.
     fn apply_draft(&mut self) {
         if let (Mode::Crop, Some(sel)) = (self.mode, self.crop.selection) {
             let mut stack = self.stack();
-            let crop = match stack.rotation() {
-                0 => Some(sel),
-                q => self.original_size().map(|size| sel.rotate(4 - q, size.rotate(q))),
-            };
-            if let Some(crop) = crop {
-                stack.set_crop(Some(crop));
-                self.change_stack(stack);
-            }
+            let Some(size) = self.original_size() else { return };
+            let q = stack.rotation();
+            let turned = size.rotate(q);
+            let whole = sel.x < 0.5
+                && sel.y < 0.5
+                && sel.right() > turned.width - 0.5
+                && sel.bottom() > turned.height - 0.5;
+            stack.set_crop((!whole).then(|| if q == 0 { sel } else { sel.rotate(4 - q, turned) }));
+            self.change_stack(stack);
+        }
+    }
+
+    /// Leaving the photo applies the draft selection, but not an untouched preselection.
+    fn leave_draft(&mut self) {
+        if !self.crop.preselected {
+            self.apply_draft();
         }
     }
 
@@ -1636,7 +1672,7 @@ impl State {
         if self.current_path().is_none() {
             return self.error("open_tool: no photo".into());
         }
-        self.apply_crop();
+        self.leave_crop();
         self.view = View::Photo;
         if self.tool.as_ref().is_some_and(|p| p.tool == tool && p.index == self.index) {
             return;
@@ -1864,7 +1900,7 @@ impl State {
         if self.view != View::Photo {
             return;
         }
-        self.apply_draft();
+        self.leave_draft();
         self.close_tool();
         if self.dirty()
             && let Some(path) = self.current_path().map(Path::to_path_buf)
@@ -2175,7 +2211,7 @@ impl State {
         if let Some(path) = self.current_path().map(Path::to_path_buf) {
             self.load_edits(&path);
             if self.mode == Mode::Crop {
-                self.crop.selection = self.crop_selection();
+                self.select_crop();
             }
         }
         self.waiting_since = self.trace.then_some(now);
@@ -2581,7 +2617,7 @@ impl State {
         if let Some(path) = self.current_path().map(Path::to_path_buf) {
             self.load_edits(&path);
             if self.mode == Mode::Crop {
-                self.crop.selection = self.crop_selection();
+                self.select_crop();
             }
         }
         self.refresh();
