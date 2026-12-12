@@ -3375,7 +3375,30 @@ fn update_bucket_across_folders_shown_and_copied() {
         s.status()
     );
 
+    // Closed: back in the folder it was shown from, on the same file, in the same view.
+    s.apply(&Action::CloseBucket);
+    settle(&mut s);
+    assert!(!s.bucket_view && s.view == View::Grid);
+    assert_eq!(s.open_dir(), Some(root.join("video").as_path()));
+    assert_eq!(
+        s.current_path(),
+        Some(root.join("video").join(&s.folder.as_ref().unwrap().entries[0].name).as_path())
+    );
+    // From the photo view: back to it, on that photo.
+    s.apply(&Action::Goto { index: at(&s, &clip) });
+    s.apply(&Action::ShowPhoto { index: None });
+    s.apply(&Action::ShowBucket);
+    settle(&mut s);
+    s.apply(&Action::ShowBucket);
+    assert!(s.bucket_view, "shown again: still the bucket");
+    s.apply(&Action::CloseBucket);
+    settle(&mut s);
+    assert!(!s.bucket_view && s.view == View::Photo);
+    assert_eq!(s.current_path(), Some(clip.as_path()));
+    assert_eq!(s.apply(&Action::CloseBucket), Effect::None);
+
     // Opening a folder leaves the bucket view; emptying keeps the files.
+    s.apply(&Action::ShowBucket);
     s.apply(&Action::Open { path: root.clone() });
     settle(&mut s);
     assert!(!s.bucket_view && s.title() != "PhotoCruiser: Bucket");
@@ -3401,4 +3424,12 @@ fn bucket_keys() {
     assert!(matches!(at(Modifiers::empty(), grid), Some(Some(Message::Action(Action::ToggleBucket)))));
     assert!(matches!(at(Modifiers::CTRL, grid), Some(Some(Message::Action(Action::ShowBucket)))));
     assert!(matches!(at(Modifiers::empty(), Modes { palette: true, ..grid }), Some(None)));
+    // In the bucket: Ctrl+\ closes it, Esc too (in the grid, after full screen).
+    let bucket = Modes { bucket: true, ..grid };
+    assert!(matches!(at(Modifiers::CTRL, bucket), Some(Some(Message::Action(Action::CloseBucket)))));
+    let esc = |m| key_message(&Key::Named(Named::Escape), &Key::Named(Named::Escape), Modifiers::empty(), m);
+    assert!(matches!(esc(bucket), Some(Message::Action(Action::CloseBucket))));
+    let full = Modes { fullscreen: true, ..bucket };
+    assert!(matches!(esc(full), Some(Message::Action(Action::ExitFullscreen))));
+    assert!(matches!(esc(Modes { grid: false, ..bucket }), Some(Message::Action(Action::ShowGrid))));
 }

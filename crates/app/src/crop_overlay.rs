@@ -52,6 +52,9 @@ pub struct Modes {
     pub zoomed: bool,
     /// The folder tree has the keyboard: arrows, `Enter` and `Esc` are its.
     pub tree: bool,
+    /// The bucket shows: `Ctrl+\` and `Esc` (in the grid, not in full screen) close it.
+    pub bucket: bool,
+    pub fullscreen: bool,
 }
 
 /// What the overlay needs to know; rebuilt on every `view`.
@@ -174,7 +177,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Shift+X", "Reject on / off: the odd photo out, left out when the folder is exported"),
     ("Ctrl+1", "Only the starred photos / all photos, in every folder"),
     ("\\", "Bucket on / off: pick photos and videos from any folders (copy them all from the menu)"),
-    ("Ctrl+\\", "Show the bucket's photos and videos"),
+    ("Ctrl+\\", "Show the bucket's photos and videos, or close it (also Esc)"),
     ("Ctrl+K", "Find an action by name"),
     ("Ctrl+O", "Open folder"),
     (
@@ -229,7 +232,7 @@ pub fn physical_message(physical: &Physical, mods: keyboard::Modifiers, m: Modes
         Physical::Code(Code::Digit1) => Some(if m.palette || m.input { None } else { one_key(mods, m) }),
         // Right of `]` on a US layout (also matched by what it types, see [`key_message`]).
         Physical::Code(Code::Backslash) if !mods.alt() && !mods.logo() && !mods.shift() => {
-            Some((!m.palette && !m.input).then(|| bucket_key(mods)))
+            Some((!m.palette && !m.input).then(|| bucket_key(mods, m)))
         }
         // Left of `1`: `` ` `` on a US layout, `;` on a Czech one.
         Physical::Code(Code::Backquote) if tree_key(mods) => {
@@ -239,9 +242,10 @@ pub fn physical_message(physical: &Physical, mods: keyboard::Modifiers, m: Modes
     }
 }
 
-/// `\`: the current photo into / out of the bucket; `Ctrl+\`: show the bucket.
-fn bucket_key(mods: keyboard::Modifiers) -> Message {
+/// `\`: the current photo into / out of the bucket; `Ctrl+\`: show the bucket, or close it.
+fn bucket_key(mods: keyboard::Modifiers, m: Modes) -> Message {
     match mods.control() {
+        true if m.bucket => Action::CloseBucket.into(),
         true => Action::ShowBucket.into(),
         false => Action::ToggleBucket.into(),
     }
@@ -366,7 +370,7 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         && !mods.alt()
         && !mods.logo()
     {
-        return Some(bucket_key(mods));
+        return Some(bucket_key(mods, m));
     }
     // Symbols and vim keys (g vs G) by what was typed.
     if let (true, Key::Character(c)) = (plain, modified) {
@@ -417,7 +421,9 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         Key::Named(Named::Escape) if m.tool => Action::CancelTool.into(),
         Key::Named(Named::Escape) if m.crop => Action::ExitCrop.into(),
         Key::Named(Named::Escape) if m.zoomed => Action::ZoomFit.into(),
-        // From a photo to the grid, in full screen too; from the grid, out of full screen.
+        // From a photo to the grid, in full screen too; from the grid, out of full screen,
+        // then out of the bucket.
+        Key::Named(Named::Escape) if m.grid && m.bucket && !m.fullscreen => Action::CloseBucket.into(),
         Key::Named(Named::Escape) if m.grid => Action::ExitFullscreen.into(),
         Key::Named(Named::Escape) => Action::ShowGrid.into(),
         Key::Named(Named::F11) => Action::ToggleFullscreen.into(),

@@ -531,6 +531,9 @@ pub struct State {
     pub bucket: Bucket,
     /// The bucket shows in place of a folder ([`Action::ShowBucket`]).
     pub bucket_view: bool,
+    /// What showed before the bucket: the current file (or the folder when it was empty)
+    /// and whether the grid showed. [`Action::CloseBucket`] goes back to it.
+    bucket_from: Option<(PathBuf, bool)>,
     /// The folder could not be read.
     pub folder_error: Option<String>,
     pub index: usize,
@@ -653,6 +656,7 @@ impl State {
             taken_cache: None,
             bucket: Bucket::default(),
             bucket_view: false,
+            bucket_from: None,
             folder_error: None,
             index: 0,
             loader: Loader::default(),
@@ -1320,7 +1324,24 @@ impl State {
             }
             Action::ShowBucket => {
                 self.leave();
+                if !self.bucket_view {
+                    let from = self.current_path().or(self.open_dir()).map(Path::to_path_buf);
+                    self.bucket_from = from.map(|p| (p, self.view == View::Grid));
+                }
                 self.open_bucket();
+            }
+            Action::CloseBucket => {
+                if !self.bucket_view {
+                    return Effect::None;
+                }
+                self.leave();
+                let Some((path, grid)) = self.bucket_from.take() else {
+                    return self.error_effect("close_bucket: no folder to go back to");
+                };
+                self.open(&path);
+                if grid && self.view == View::Photo {
+                    return self.apply(&Action::ShowGrid);
+                }
             }
             Action::CopyBucket { to } => {
                 if self.bucket.is_empty() {
@@ -2249,6 +2270,7 @@ impl State {
         self.all.clear();
         self.filtered = false;
         self.bucket_view = false;
+        self.bucket_from = None;
         self.view = if file.is_some() { View::Photo } else { View::Grid };
         self.grid_offset = 0.0;
         self.scroll = Some(0.0);

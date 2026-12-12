@@ -183,6 +183,9 @@ pub enum Action {
     /// menu). Browsing, starring and editing work as in a folder; one taken out of the
     /// bucket stays listed until the bucket is shown again. Opening a folder leaves it.
     ShowBucket,
+    /// Leave the bucket for the folder it was shown from, on the photo or video that was
+    /// current there, in the same view (`Ctrl+\` or `Esc` in the bucket, menu).
+    CloseBucket,
     /// Copy every file in the bucket into the folder `to` (created if missing), after the
     /// saves queued before (menu "Copy bucket to…" asks for the folder). Byte for byte,
     /// with the file time and a star sidecar; a file already there is skipped, another of
@@ -351,7 +354,7 @@ mod tests {
                 {"action":"toggle_pause"},{"action":"seek","by":-5},{"action":"seek_to","at":2.5},{"action":"toggle_mute"},
                 {"action":"open_in_player"},{"action":"video_progress","position":1.2,"duration":3},{"action":"video_ended"},
                 {"action":"video_failed","reason":"no decoder"},{"action":"toggle_bucket"},{"action":"show_bucket"},
-                {"action":"copy_bucket","to":"/tmp/out"},{"action":"empty_bucket"}]"#,
+                {"action":"copy_bucket","to":"/tmp/out"},{"action":"empty_bucket"},{"action":"close_bucket"}]"#,
         )
         .unwrap();
         assert_eq!(steps[1], Action::Goto { index: 2 });
@@ -403,7 +406,8 @@ mod tests {
         assert_eq!((&steps[92], &steps[93]), (&Action::ToggleBucket, &Action::ShowBucket));
         assert_eq!(steps[94], Action::CopyBucket { to: "/tmp/out".into() });
         assert_eq!(steps[95], Action::EmptyBucket);
-        assert_eq!(steps.len(), 96);
+        assert_eq!(steps[96], Action::CloseBucket);
+        assert_eq!(steps.len(), 97);
         let json = serde_json::to_string(&Action::SetCrop(Rect::new(1.0, 2.0, 3.0, 4.0))).unwrap();
         assert_eq!(json, r#"{"action":"set_crop","x":1.0,"y":2.0,"w":3.0,"h":4.0}"#);
         assert!(parse_script(r#"[{"action":"jump"}]"#).is_err());

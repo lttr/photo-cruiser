@@ -88,7 +88,7 @@ Measurements behind these choices: `.aiwork/2026-11-17_batch-export/research.md`
 
 ### The bucket
 
-For a pick across folders, as they are: `\` puts the photo or video on screen into the bucket (a blue mark), `Ctrl+\` shows the bucket like a folder, and the menu's "Copy bucket to…" copies every file in it into one folder. The copies are byte for byte with their file time and star (saved edits are in the file already). A file already there is skipped, so copying again only adds what is new; another file of the same name becomes `IMG_1234 (2).JPG`. The bucket is kept between runs in `~/.local/state/photo-cruiser/bucket.json`, and `pcr bucket` lists, adds to, copies and empties it.
+For a pick across folders, as they are: `\` puts the photo or video on screen into the bucket (a blue mark), `Ctrl+\` shows the bucket like a folder (`Ctrl+\` again or `Esc` goes back where you were), and the menu's "Copy bucket to…" copies every file in it into one folder. The copies are byte for byte with their file time and star (saved edits are in the file already). A file already there is skipped, so copying again only adds what is new; another file of the same name becomes `IMG_1234 (2).JPG`. The bucket is kept between runs in `~/.local/state/photo-cruiser/bucket.json`, and `pcr bucket` lists, adds to, copies and empties it.
 
 ## Install
 
@@ -115,7 +115,7 @@ The app lists every shortcut under `?` (or F1); Ctrl+K finds any action by name.
 | 1 | Star on / off: a photo to keep |
 | Ctrl+1 | Only the starred photos / all photos, in every folder until switched back |
 | `\` | Bucket on / off: pick photos and videos from any folders |
-| Ctrl+`\` | Show the bucket (the menu copies it all into a folder) |
+| Ctrl+`\` | Show the bucket, or close it (`Esc` too); the menu copies it all into a folder |
 | C, Q, A, W, M, E, T, D, B, S, P, V | Crop and the tools, see [Editing](#editing) |
 | Shift+R / Shift+L | Turn right / left |
 | Ctrl+Z, u / Ctrl+Shift+Z, Ctrl+Y | Undo / redo |

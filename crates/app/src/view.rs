@@ -128,6 +128,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
             playing: s.playback.is_some(),
             zoomed: !s.zoom.is_fit(),
             tree: s.tree_panel && s.tree_focus,
+            bucket: s.bucket_view,
+            fullscreen: s.fullscreen,
         },
         selection: s.crop.selection,
         image: s.picture().map(|p| p.source_size()),

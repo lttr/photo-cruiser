@@ -71,7 +71,10 @@ pub fn commands(s: &State) -> Vec<Command> {
             false => cmd("Full screen", "F", Action::ToggleFullscreen),
         },
     ];
-    c.push(cmd("Show bucket", "Ctrl+\\", Action::ShowBucket));
+    match s.bucket_view {
+        true => c.push(cmd("Close bucket", "Ctrl+\\", Action::CloseBucket)),
+        false => c.push(cmd("Show bucket", "Ctrl+\\", Action::ShowBucket)),
+    }
     if !s.bucket.is_empty() {
         c.push(cmd("Copy bucket to…", "", Message::CopyBucketDialog));
         c.push(cmd("Empty bucket", "", Action::EmptyBucket));
