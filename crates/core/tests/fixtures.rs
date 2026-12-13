@@ -64,6 +64,30 @@ fn broken_and_missing_files_are_errors() {
     assert!(matches!(decode(&fixtures().join("notes.txt")), Err(Error::Unsupported { .. })));
 }
 
+/// iPhone photos from iOS 18 on: libheif 1.17 rejects their references from the depth image
+/// to the HDR gain map. They open without those references.
+#[test]
+fn heic_with_gain_map_refs_opens() {
+    let path = fixtures().join("heif/gainmap.HEIC");
+    let bytes = std::fs::read(&path).unwrap();
+    let fixed =
+        photo_cruiser_core::meta::heif_without_gain_map_aux_refs(&bytes).expect("a reference to rename");
+    assert_eq!(fixed.len(), bytes.len());
+    assert_eq!(photo_cruiser_core::meta::heif_without_gain_map_aux_refs(&fixed), None);
+    let plain = std::fs::read(fixtures().join("previews/thumb.HEIC")).unwrap();
+    assert_eq!(photo_cruiser_core::meta::heif_without_gain_map_aux_refs(&plain), None);
+
+    let p = probe(&path).unwrap();
+    assert_eq!((p.format, p.width, p.height), (Format::Heic, 320, 240));
+    let d = decode(&path).unwrap();
+    assert_eq!(d.image.dimensions(), (320, 240));
+    let [r, g, b, _] = d.image.get_pixel(5, 5).0;
+    assert!(r > 200 && g < 50 && b < 50, "red marker top-left: {r} {g} {b}");
+    let t = embedded_preview(&path).unwrap().expect("heic thumbnail");
+    assert_eq!(t.image.dimensions(), (80, 60));
+    assert!(photo_cruiser_core::decode::metadata(&path).is_ok());
+}
+
 #[test]
 fn downscale_keeps_source_size() {
     let d = decode(&fixtures().join("img5.HEIC")).unwrap().downscale(100);

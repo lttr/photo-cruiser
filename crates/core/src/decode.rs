@@ -437,19 +437,36 @@ fn decoder_from<R: BufRead + Seek + 'static>(
 }
 
 fn heif_open(path: &Path) -> Result<(libheif_rs::HeifContext<'static>, libheif_rs::ImageHandle)> {
-    let ctx = libheif_rs::HeifContext::read_from_file(&path.to_string_lossy()).map_err(|e| {
-        if path.exists() {
-            Error::decode(path, e)
-        } else {
-            Error::io(path, std::io::ErrorKind::NotFound.into())
+    let ctx = match libheif_rs::HeifContext::read_from_file(&path.to_string_lossy()) {
+        Ok(ctx) => ctx,
+        Err(_) if !path.exists() => return Err(Error::io(path, std::io::ErrorKind::NotFound.into())),
+        Err(e) => {
+            let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
+            heif_without_gain_map_aux_refs(&bytes).ok_or_else(|| Error::decode(path, e))?
         }
-    })?;
+    };
     let handle = ctx.primary_image_handle().map_err(|e| Error::decode(path, e))?;
     Ok((ctx, handle))
 }
 
+/// `bytes` read again, when libheif rejected them, with the references to an HDR gain map
+/// that libheif 1.17 can't follow taken out (iPhone photos from iOS 18 on, see
+/// [`crate::meta::heif_without_gain_map_aux_refs`]). `None` if that isn't the problem.
+fn heif_without_gain_map_aux_refs(bytes: &[u8]) -> Option<libheif_rs::HeifContext<'static>> {
+    let fixed = crate::meta::heif_without_gain_map_aux_refs(bytes)?;
+    let len = fixed.len() as u64;
+    libheif_rs::HeifContext::read_from_reader(Box::new(libheif_rs::StreamReader::new(
+        Cursor::new(fixed),
+        len,
+    )))
+    .ok()
+}
+
 fn decode_heif(path: &Path, format: Format, bytes: &[u8]) -> Result<Decoded> {
-    let ctx = libheif_rs::HeifContext::read_from_bytes(bytes).map_err(|e| Error::decode(path, e))?;
+    let ctx = match libheif_rs::HeifContext::read_from_bytes(bytes) {
+        Ok(ctx) => ctx,
+        Err(e) => heif_without_gain_map_aux_refs(bytes).ok_or_else(|| Error::decode(path, e))?,
+    };
     let handle = ctx.primary_image_handle().map_err(|e| Error::decode(path, e))?;
     let image = heif_rgba(path, &handle)?;
     let (w, h) = image.dimensions();

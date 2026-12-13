@@ -1,6 +1,8 @@
 //! Small parsers for what Save needs to keep a photo's quality and metadata: JPEG
 //! markers (quantisation tables, sampling, density), EXIF (a TIFF structure; also read
-//! for the info panel, [`Exif`]) and WebP chunks. They read and patch bytes; decoding pixels is [`crate::decode`]'s job.
+//! for the info panel, [`Exif`]) and WebP chunks; and HEIF boxes libheif needs fixed
+//! ([`heif_without_gain_map_aux_refs`]). They read and patch bytes; decoding pixels is
+//! [`crate::decode`]'s job.
 
 /// What a JPEG was encoded with, to encode it again without adding visible loss.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -514,6 +516,71 @@ impl Tiff {
             _ => Value::Uint((0..count).map(n).collect::<Option<_>>()?),
         })
     }
+}
+
+/// The ISOBMFF boxes in `b[from..to]`: type, start of the box, start of its payload and
+/// end, as offsets into `b`. Stops at the first box that doesn't fit.
+fn bmff_boxes(b: &[u8], from: usize, to: usize) -> impl Iterator<Item = ([u8; 4], usize, usize, usize)> + '_ {
+    let mut i = from;
+    std::iter::from_fn(move || {
+        let size = u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?) as u64;
+        let kind: [u8; 4] = b.get(i + 4..i + 8)?.try_into().ok()?;
+        let (size, header) = match size {
+            0 => ((to - i) as u64, 8usize),
+            1 => (u64::from_be_bytes(b.get(i + 8..i + 16)?.try_into().ok()?), 16),
+            s => (s, 8),
+        };
+        let end = i.checked_add(usize::try_from(size).ok()?).filter(|&e| e <= to && e >= i + header)?;
+        let found = (kind, i, i + header, end);
+        i = end;
+        Some(found)
+    })
+}
+
+/// A HEIC from an iPhone on iOS 18 or later, with the references from its auxiliary images
+/// (depth, mattes) to its HDR gain map (a `tmap` item) renamed, so readers ignore them.
+/// libheif 1.17 doesn't know `tmap` items and rejects such a photo ("Non-existing depth
+/// image referenced"). The photo, its thumbnail and EXIF are unchanged; the depth and
+/// matte images no longer belong to it. `None` when there is nothing to rename. Same
+/// length as `b`.
+pub fn heif_without_gain_map_aux_refs(b: &[u8]) -> Option<Vec<u8>> {
+    let be16 = |i: usize| Some(u16::from_be_bytes(b.get(i..i + 2)?.try_into().ok()?) as u32);
+    let be32 = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
+    let (_, _, meta, meta_end) = bmff_boxes(b, 0, b.len()).find(|x| &x.0 == b"meta")?;
+    // Full boxes (meta, iinf, iref, infe) start with a version byte and 3 bytes of flags.
+    let child = |kind: &[u8; 4]| bmff_boxes(b, meta + 4, meta_end).find(|x| &x.0 == kind);
+    let (_, _, iinf, iinf_end) = child(b"iinf")?;
+    let entries = iinf + if *b.get(iinf)? == 0 { 6 } else { 8 };
+    let mut tmaps = Vec::new();
+    for (kind, _, infe, _) in bmff_boxes(b, entries, iinf_end) {
+        let version = *b.get(infe)?;
+        if &kind != b"infe" || version < 2 {
+            continue;
+        }
+        let (id, item_type) = match version {
+            2 => (be16(infe + 4)?, infe + 8),
+            _ => (be32(infe + 4)?, infe + 10),
+        };
+        if b.get(item_type..item_type + 4)? == b"tmap" {
+            tmaps.push(id);
+        }
+    }
+    if tmaps.is_empty() {
+        return None;
+    }
+    let (_, _, iref, iref_end) = child(b"iref")?;
+    let (id_len, id): (usize, &dyn Fn(usize) -> Option<u32>) =
+        if *b.get(iref)? == 0 { (2, &be16) } else { (4, &be32) };
+    let mut out = None;
+    // Each reference: from-ID, count, to-IDs.
+    for (kind, at, refs, _) in bmff_boxes(b, iref + 4, iref_end) {
+        let count = be16(refs + id_len)? as usize;
+        let to = (0..count).map(|n| id(refs + id_len + 2 + n * id_len)).collect::<Option<Vec<_>>>()?;
+        if &kind == b"auxl" && to.iter().any(|t| tmaps.contains(t)) {
+            out.get_or_insert_with(|| b.to_vec())[at + 4..at + 8].copy_from_slice(b"xuxl");
+        }
+    }
+    out
 }
 
 /// The chunks of a WebP file (RIFF): FourCC and payload.

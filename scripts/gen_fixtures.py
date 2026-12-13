@@ -6,7 +6,7 @@
 
 Natural order of the photo entries (what `pcr list fixtures` must print):
   img1.png, img2.jpg, img3-exif6.jpg, img4.AVIF, img5.HEIC, img9.webp, img10.gif, img11.bmp, img12-broken.jpg
-Ignored: .hidden.jpg, notes.txt, subdir/, previews/, save/
+Ignored: .hidden.jpg, notes.txt, subdir/, previews/, save/, heif/
 
 save/: inputs for the Save tests (they copy them to a temp folder first):
   q98.jpg (quality 98, 4:2:0, 300 dpi, sRGB ICC profile), q75.jpg (quality 75),
@@ -26,6 +26,9 @@ adjust/: inputs for the adjustment tools:
   shadows, sky and a tree outside; the window is x 200..300, y 30..170),
   woods-haze.jpg (wooded hills in haze, nearer ones clearer: sky y < 50, far ridge to
   y 110, middle ridge to y 170, a clear foreground below; for Dehaze)
+
+heif/: gainmap.HEIC, like an iPhone photo from iOS 18 on: its depth image refers to an HDR
+  gain map (`tmap` item), which libheif 1.17 rejects; Photo Cruiser drops those references
 
 straighten/: horizon.jpg (a harbour with a house and a pole, turned 3.4° clockwise: the
   Straighten tool should open at −3.4°)
@@ -118,6 +121,84 @@ wide = marked(gradient(320, 180), "16:9")
 wide.save(previews / "letterbox.jpg", quality=90, exif=exif_with_thumbnail(gradient(80, 60), 1))
 rounded = marked(gradient(), "4:3")
 rounded.save(previews / "rounded.jpg", quality=90, exif=exif_with_thumbnail(rounded.resize((80, 64)), 1))
+
+
+def boxes(b: bytes):
+    """Top-level ISOBMFF boxes in `b`, as (type, payload) (32-bit sizes only)."""
+    o, found = 0, []
+    while o < len(b):
+        size, kind = struct.unpack(">I4s", b[o : o + 8])
+        found.append((kind, b[o + 8 : o + size]))
+        o += size
+    return found
+
+
+def box(kind: bytes, payload: bytes) -> bytes:
+    return struct.pack(">I", 8 + len(payload)) + kind + payload
+
+
+def with_gain_map_refs(heic: bytes) -> bytes:
+    """Make `heic` (a primary image 1 and a thumbnail 2) look like an iOS 18 photo with an
+    HDR gain map: add a `tmap` item 3 (no data) and mark the thumbnail as a depth image of
+    both 1 and 3, as iPhones do for their depth and matte images. libheif 1.17 doesn't know
+    `tmap` and rejects the file ("Non-existing depth image referenced").
+
+    The new meta goes after mdat, its old place becomes a `free` box, so no offset moves."""
+    top = boxes(heic)
+    meta = dict(boxes(next(p for k, p in top if k == b"meta")[4:]))
+    meta_order = [k for k, _ in boxes(next(p for k, p in top if k == b"meta")[4:])]
+    # iinf (version 0): one more entry, an infe v2 'tmap' item, hidden (flags 1).
+    iinf = meta[b"iinf"]
+    assert iinf[0] == 0
+    count = struct.unpack(">H", iinf[4:6])[0]
+    infe = box(b"infe", b"\x02\x00\x00\x01" + struct.pack(">HH", 3, 0) + b"tmap" + b"\x00")
+    meta[b"iinf"] = iinf[:4] + struct.pack(">H", count + 1) + iinf[6:] + infe
+    # iref (version 0, 16-bit IDs): thumbnail 2 is an auxiliary image of 1 and of the tmap.
+    iref = meta.get(b"iref", b"\x00\x00\x00\x00")
+    meta[b"iref"] = iref + box(b"auxl", struct.pack(">HHHH", 2, 2, 1, 3))
+    if b"iref" not in meta_order:
+        meta_order.append(b"iref")
+    # iprp: an auxC "depth" property, associated with item 2.
+    iprp = dict(boxes(meta[b"iprp"]))
+    ipco = iprp[b"ipco"]
+    index = len(boxes(ipco)) + 1
+    ipco += box(b"auxC", b"\x00\x00\x00\x00" + b"urn:mpeg:hevc:2015:auxid:2\x00")
+    ipma = iprp[b"ipma"]
+    version, flags = ipma[0], int.from_bytes(ipma[1:4], "big")
+    assert version == 0 and index < 128
+    wide = flags & 1
+    entries, o, new = struct.unpack(">I", ipma[4:8])[0], 8, ipma[:8]
+    for _ in range(entries):
+        item, n = struct.unpack(">HB", ipma[o : o + 3])
+        assoc = ipma[o + 3 : o + 3 + n * (2 if wide else 1)]
+        if item == 2:
+            assoc += struct.pack(">H", index) if wide else bytes([index])
+            n += 1
+        new += struct.pack(">HB", item, n) + assoc
+        o += 3 + len(assoc) - (1 + wide if item == 2 else 0)
+    iprp[b"ipma"] = new
+    meta[b"iprp"] = box(b"ipco", ipco) + box(b"ipma", iprp[b"ipma"])
+    # iloc (version 0, 4-byte offsets and lengths): the tmap's data is 16 zero bytes of the
+    # `free` box that replaces the old meta.
+    iloc = meta[b"iloc"]
+    assert iloc[0] == 0 and iloc[4:6] == b"\x44\x40"
+    count = struct.unpack(">H", iloc[6:8])[0]
+    free_at = 8 + sum(8 + len(p) for k, p in top[: [k for k, _ in top].index(b"meta")])
+    tmap = struct.pack(">HHIHII", 3, 0, 0, 1, free_at + 16, 16)
+    meta[b"iloc"] = iloc[:6] + struct.pack(">H", count + 1) + iloc[8:] + tmap
+    new_meta = box(b"meta", b"\x00\x00\x00\x00" + b"".join(box(k, meta[k]) for k in meta_order))
+    out_ = b""
+    for kind, payload in top:
+        out_ += box(b"free", bytes(len(payload))) if kind == b"meta" else box(kind, payload)
+    return out_ + new_meta
+
+
+# heif/gainmap.HEIC: a HEIC whose depth image also refers to an HDR gain map (`tmap`), like
+# photos from iPhones on iOS 18 and later.
+(out / "heif").mkdir(exist_ok=True)
+buf = io.BytesIO()
+marked(checker(), "gainmap").save(buf, "HEIF", quality=80, thumbnails=[80])
+(out / "heif" / "gainmap.HEIC").write_bytes(with_gain_map_refs(buf.getvalue()))
 
 
 
