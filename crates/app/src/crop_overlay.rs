@@ -176,6 +176,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("1", "Star on / off: a photo to keep"),
     ("Shift+X", "Reject on / off: the odd photo out, left out when the folder is exported"),
     ("Ctrl+1", "Only the starred photos / all photos, in every folder"),
+    ("Ctrl+Shift+X", "Hide / show the rejected photos, in every folder"),
     ("\\", "Bucket on / off: pick photos and videos from any folders (copy them all from the menu)"),
     ("Ctrl+\\", "Show the bucket's photos and videos, or close it (also Esc)"),
     ("Ctrl+K", "Find an action by name"),
@@ -439,6 +440,9 @@ pub fn key_message(key: &Key, modified: &Key, mods: keyboard::Modifiers, m: Mode
         }
         Key::Character(c) if mods.control() && c.eq_ignore_ascii_case("z") => Action::Undo.into(),
         Key::Character(c) if mods.control() && c.eq_ignore_ascii_case("y") => Action::Redo.into(),
+        Key::Character(c) if mods.control() && mods.shift() && c.eq_ignore_ascii_case("x") => {
+            Action::ToggleHideRejected.into()
+        }
         Key::Character(c) if plain && c.eq_ignore_ascii_case("c") => Action::ToggleCrop.into(),
         // A tool's shortcut ([`adjust_panel::key`]) opens it.
         Key::Character(c)

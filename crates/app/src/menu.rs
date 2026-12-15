@@ -15,6 +15,7 @@ pub enum Item {
     Star,
     Reject,
     StarredOnly,
+    HideRejected,
     /// The current photo into / out of the bucket.
     Bucket,
     ShowBucket,
@@ -36,7 +37,7 @@ pub enum Item {
 }
 
 /// Top to bottom.
-pub const ITEMS: [Item; 22] = [
+pub const ITEMS: [Item; 23] = [
     Item::OpenFolder,
     Item::Switch,
     Item::OpenInPlayer,
@@ -47,6 +48,7 @@ pub const ITEMS: [Item; 22] = [
     Item::Star,
     Item::Reject,
     Item::StarredOnly,
+    Item::HideRejected,
     Item::Bucket,
     Item::ShowBucket,
     Item::CopyBucket,
@@ -87,6 +89,8 @@ impl Item {
             Item::Reject => "Reject",
             Item::StarredOnly if s.starred_only => "Show all photos",
             Item::StarredOnly => "Show starred only",
+            Item::HideRejected if s.hide_rejected => "Show rejected",
+            Item::HideRejected => "Hide rejected",
             Item::Bucket if s.in_bucket() => "Take out of bucket",
             Item::Bucket => "Put in bucket",
             Item::ShowBucket if s.bucket_view => "Close bucket",
@@ -121,6 +125,7 @@ impl Item {
             Item::Star => "1",
             Item::Reject => "Shift+X",
             Item::StarredOnly => "Ctrl+1",
+            Item::HideRejected => "Ctrl+Shift+X",
             Item::Bucket => "\\",
             Item::ShowBucket => "Ctrl+\\",
             Item::CopyBucket | Item::EmptyBucket => "",
@@ -147,6 +152,7 @@ impl Item {
             Item::Star => Action::ToggleStar.into(),
             Item::Reject => Action::ToggleReject.into(),
             Item::StarredOnly => Action::ToggleStarredOnly.into(),
+            Item::HideRejected => Action::ToggleHideRejected.into(),
             Item::Bucket => Action::ToggleBucket.into(),
             Item::ShowBucket if s.bucket_view => Action::CloseBucket.into(),
             Item::ShowBucket => Action::ShowBucket.into(),

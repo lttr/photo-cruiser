@@ -503,7 +503,8 @@ pub enum Effect {
 
 #[derive(Debug)]
 pub struct State {
-    /// The folder, with the photos the filter lets through ([`State::starred_only`]).
+    /// The folder, with the photos the filters let through ([`State::starred_only`],
+    /// [`State::hide_rejected`]).
     pub folder: Option<Folder>,
     /// Every photo of the folder.
     pub all: Vec<Entry>,
@@ -511,6 +512,10 @@ pub struct State {
     pub starred_only: bool,
     /// `folder` holds only the starred photos: the filter is applied.
     pub filtered: bool,
+    /// Leave the rejected photos out (`Ctrl+Shift+X`). Applied once every rating is read.
+    pub hide_rejected: bool,
+    /// `folder` holds no rejected photos: [`State::hide_rejected`] is applied.
+    pub rejected_hidden: bool,
     /// The photos' ratings ([`photo_cruiser_core::rating`]) as far as they are read or set, by path.
     pub ratings: HashMap<PathBuf, i8>,
     /// Ratings of an older folder are dropped.
@@ -648,6 +653,8 @@ impl State {
             all: Vec::new(),
             starred_only: false,
             filtered: false,
+            hide_rejected: false,
+            rejected_hidden: false,
             ratings: HashMap::new(),
             ratings_generation: 0,
             ratings_running: false,
@@ -1314,6 +1321,10 @@ impl State {
             }
             Action::ToggleStarredOnly => {
                 self.starred_only = !self.starred_only;
+                self.sync_filter();
+            }
+            Action::ToggleHideRejected => {
+                self.hide_rejected = !self.hide_rejected;
                 self.sync_filter();
             }
             Action::ToggleBucket => {
@@ -2246,8 +2257,8 @@ impl State {
     }
 
     /// Open a folder (in the grid), or a file's folder positioned on that file (in the photo
-    /// view). Resets everything except the error log, full screen and "starred only" (a
-    /// switch for every folder, applied once the new folder's stars are read).
+    /// view). Resets everything except the error log, full screen, "starred only" and "hide
+    /// rejected" (switches for every folder, applied once the new folder's ratings are read).
     fn open(&mut self, path: &Path) {
         let path = source::local_path(path);
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -2269,6 +2280,7 @@ impl State {
         };
         self.all.clear();
         self.filtered = false;
+        self.rejected_hidden = false;
         self.bucket_view = false;
         self.bucket_from = None;
         self.view = if file.is_some() { View::Photo } else { View::Grid };
@@ -2327,6 +2339,7 @@ impl State {
         self.taken.clear();
         self.taken_cached = HashMap::new();
         self.filtered = false;
+        self.rejected_hidden = false;
         self.bucket_view = true;
         self.view = View::Grid;
         self.grid_offset = 0.0;
@@ -2579,37 +2592,43 @@ impl State {
         catalog::sort_by_taken(&mut sorted, |e| self.taken[&e.path]);
         if sorted != self.all {
             self.all = sorted;
-            self.relist(self.filtered);
+            self.relist(self.filtered, self.rejected_hidden);
         }
     }
 
-    /// Make the folder's list match [`State::starred_only`] (once every rating is known).
-    /// The current photo stays current if it is still listed, else the next one listed is.
-    /// Thumbnails and sizes are kept; a photo unstarred while the filter is on stays
-    /// listed until it is turned on again.
+    /// Make the folder's list match [`State::starred_only`] and [`State::hide_rejected`]
+    /// (once every rating is known). The current photo stays current if it is still listed,
+    /// else the next one listed is. Thumbnails and sizes are kept; a photo unstarred or
+    /// rejected while a filter is on stays listed until a filter is switched again.
     fn sync_filter(&mut self) {
-        if self.filtered == self.starred_only || (self.starred_only && !self.ratings_read()) {
+        let want = (self.starred_only, self.hide_rejected);
+        if (self.filtered, self.rejected_hidden) == want || (self.reading_ratings() && !self.ratings_read()) {
             return;
         }
-        self.relist(self.starred_only);
+        self.relist(want.0, want.1);
     }
 
-    /// List [`State::all`] again, only the starred photos if `filtered`. The current photo
-    /// stays current if it is still listed, else the next one listed is.
-    fn relist(&mut self, filtered: bool) {
+    /// A filter waits for the ratings to be read.
+    fn reading_ratings(&self) -> bool {
+        (self.starred_only && !self.filtered) || (self.hide_rejected && !self.rejected_hidden)
+    }
+
+    /// List [`State::all`] again: only the starred photos if `filtered`, without the
+    /// rejected ones if `no_rejected`. The current photo stays current if it is still
+    /// listed, else the next one listed is.
+    fn relist(&mut self, filtered: bool, no_rejected: bool) {
         let Some(old) = self.folder.as_ref().map(|f| f.entries.clone()) else { return };
         self.leave();
         self.close_tool();
-        self.filtered = filtered;
-        let entries: Vec<Entry> = match filtered {
-            true => self
-                .all
-                .iter()
-                .filter(|e| self.ratings.get(&e.path).is_some_and(|r| rating::is_starred(*r)))
-                .cloned()
-                .collect(),
-            false => self.all.clone(),
-        };
+        (self.filtered, self.rejected_hidden) = (filtered, no_rejected);
+        let rating = |e: &Entry| self.ratings.get(&e.path).copied();
+        let entries: Vec<Entry> = self
+            .all
+            .iter()
+            .filter(|e| !filtered || rating(e).is_some_and(rating::is_starred))
+            .filter(|e| !no_rejected || !rating(e).is_some_and(rating::is_rejected))
+            .cloned()
+            .collect();
         let new_at: HashMap<&Path, usize> =
             entries.iter().enumerate().map(|(i, e)| (e.path.as_path(), i)).collect();
         let to = |i: usize| old.get(i).and_then(|e| new_at.get(e.path.as_path()).copied());
@@ -2685,7 +2704,7 @@ impl State {
     /// without a current file.
     pub fn status(&self) -> String {
         let Some(name) = self.current_name() else {
-            return match self.starred_only && !self.filtered {
+            return match self.reading_ratings() {
                 true => "Reading stars…".into(),
                 false => String::new(),
             };
@@ -2739,7 +2758,7 @@ impl State {
         } else if self.mode == Mode::Crop {
             s += " · crop: drag on the image (Esc to leave)";
         }
-        if self.starred_only && !self.filtered {
+        if self.reading_ratings() {
             s += " — reading stars…";
         }
         if let Some(e) = self.current_path().and_then(|p| self.save_failed.get(p)) {
@@ -2752,10 +2771,15 @@ impl State {
         s
     }
 
-    /// `i / N`, 1-based (`0 / 0` when empty); `i / N starred` while only starred photos show.
+    /// `i / N`, 1-based (`0 / 0` when empty); `i / N starred` while only starred photos
+    /// show, `i / N not rejected` while the rejected ones are hidden.
     pub fn position(&self) -> String {
         let i = if self.len() == 0 { 0 } else { self.index + 1 };
-        let starred = if self.filtered { " starred" } else { "" };
+        let starred = match (self.filtered, self.rejected_hidden) {
+            (true, _) => " starred",
+            (false, true) => " not rejected",
+            (false, false) => "",
+        };
         let bucket = if self.bucket_view { " in bucket" } else { "" };
         format!("{i} / {}{starred}{bucket}", self.len())
     }
@@ -2832,6 +2856,8 @@ impl State {
             rejected: self.rejected(),
             starred_only: self.starred_only,
             filtered: self.filtered,
+            hide_rejected: self.hide_rejected,
+            rejected_hidden: self.rejected_hidden,
             dirty: self.dirty(),
             saved: self
                 .current_path()
@@ -2935,6 +2961,10 @@ pub struct Dump {
     /// Only starred photos are asked for (`starred_only`) / listed (`filtered`).
     pub starred_only: bool,
     pub filtered: bool,
+    /// Rejected photos are asked to be left out (`hide_rejected`) / are left out
+    /// (`rejected_hidden`).
+    pub hide_rejected: bool,
+    pub rejected_hidden: bool,
     /// Its edits differ from what its file was saved with.
     pub dirty: bool,
     /// The stack its file was saved with (`null`: never saved).

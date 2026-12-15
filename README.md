@@ -114,6 +114,8 @@ The app lists every shortcut under `?` (or F1); Ctrl+K finds any action by name.
 | Esc | Close menu, cancel the tool, drop the crop selection, zoom out, back to the grid, leave full screen |
 | 1 | Star on / off: a photo to keep |
 | Ctrl+1 | Only the starred photos / all photos, in every folder until switched back |
+| Shift+X | Reject on / off: the odd photo out, left out when the folder is exported |
+| Ctrl+Shift+X | Hide / show the rejected photos, in every folder until switched back |
 | `\` | Bucket on / off: pick photos and videos from any folders |
 | Ctrl+`\` | Show the bucket, or close it (`Esc` too); the menu copies it all into a folder |
 | C, Q, A, W, M, E, T, D, B, S, P, V | Crop and the tools, see [Editing](#editing) |

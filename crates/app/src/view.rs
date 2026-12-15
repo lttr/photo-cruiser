@@ -53,6 +53,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         (Some(_), _) if s.filtered && s.len() == 0 => {
             text("No starred photos yet. Ctrl+1 shows all photos.").size(20).into()
         }
+        (Some(_), _) if s.rejected_hidden && s.len() == 0 && !s.all.is_empty() => {
+            text("Every photo here is rejected. Ctrl+Shift+X shows them.").size(20).into()
+        }
         (Some(_), _) if s.bucket_view && s.len() == 0 => {
             text("The bucket is empty. \\ on a photo puts it in.").size(20).into()
         }

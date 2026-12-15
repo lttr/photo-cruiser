@@ -1344,7 +1344,10 @@ fn reject_keys() {
     assert_eq!(act(&x, &x, Modifiers::empty(), photo), None, "plain X doesn't reject");
     assert_eq!(act(&x, &x, Modifiers::empty(), grid), None);
     assert_eq!(act(&x, &x, Modifiers::empty(), crop), Some(Action::SwapAspect));
-    assert_eq!(act(&x, &x, Modifiers::CTRL | Modifiers::SHIFT, photo), None);
+    for m in [photo, grid, crop] {
+        assert_eq!(act(&x, &big_x, Modifiers::CTRL | Modifiers::SHIFT, m), Some(Action::ToggleHideRejected));
+    }
+    assert_eq!(act(&x, &x, Modifiers::CTRL, photo), None, "Ctrl+X is not taken");
 }
 
 #[test]
@@ -1428,6 +1431,51 @@ fn update_starred_only() {
     s.apply(&Action::Open { path: dir.path().into() });
     settle(&mut s);
     assert_eq!((s.len(), s.starred_only), (9, false));
+    assert!(s.errors.is_empty(), "{:?}", s.errors);
+}
+
+#[test]
+fn update_hide_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&fixtures(), dir.path());
+    photo_cruiser_core::rating::star(&dir.path().join("img2.jpg"), true).unwrap();
+    for name in ["img3-exif6.jpg", "img5.HEIC"] {
+        photo_cruiser_core::rating::reject(&dir.path().join(name), true).unwrap();
+    }
+    let mut s = State::new(TEST_MAX_SIDE, Duration::ZERO);
+    s.names = true;
+    s.apply(&Action::Open { path: dir.path().join("img3-exif6.jpg") });
+    // Turned on before the ratings are read: it waits for them.
+    s.apply(&Action::ToggleHideRejected);
+    assert_eq!((s.hide_rejected, s.rejected_hidden, s.len()), (true, false, 9));
+    assert!(s.status().ends_with(" — reading stars…"), "{}", s.status());
+    settle(&mut s);
+    assert!(s.rejected_hidden);
+    let names: Vec<_> = s.folder.as_ref().unwrap().entries.iter().map(|e| e.name.clone()).collect();
+    assert_eq!(names.len(), 7);
+    assert!(!names.iter().any(|n| n == "img3-exif6.jpg" || n == "img5.HEIC"), "{names:?}");
+    // img3 is rejected: the next one listed is current.
+    assert_eq!(s.current_name(), Some("img4.AVIF"));
+    assert!(s.position().ends_with(" / 7 not rejected"), "{}", s.position());
+    // Rejected now, it stays listed until a filter is switched again.
+    s.apply(&Action::ToggleReject);
+    settle(&mut s);
+    assert_eq!((s.len(), s.current_name()), (7, Some("img4.AVIF")));
+    assert!(s.status().contains(" · rejected"), "{}", s.status());
+    // With "starred only" too: only the starred one.
+    s.apply(&Action::ToggleStarredOnly);
+    settle(&mut s);
+    assert_eq!((s.len(), s.position()), (1, "1 / 1 starred".to_string()));
+    s.apply(&Action::ToggleStarredOnly);
+    settle(&mut s);
+    assert_eq!(s.len(), 6, "img4 is left out now");
+    // The switch holds for the next folder; off again lists all.
+    s.apply(&Action::Open { path: dir.path().into() });
+    settle(&mut s);
+    assert_eq!((s.len(), s.rejected_hidden), (6, true));
+    s.apply(&Action::ToggleHideRejected);
+    settle(&mut s);
+    assert_eq!((s.len(), s.hide_rejected, s.rejected_hidden), (9, false, false));
     assert!(s.errors.is_empty(), "{:?}", s.errors);
 }
 

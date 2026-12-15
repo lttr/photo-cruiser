@@ -176,6 +176,9 @@ pub enum Action {
     /// Show only the starred photos / all photos again (`Ctrl+1`, menu). Waits until every
     /// photo's star is read. Off whenever a folder is opened.
     ToggleStarredOnly,
+    /// Leave the rejected photos out / list them again (`Ctrl+Shift+X`, menu). Waits until
+    /// every photo's rating is read. Holds for every folder opened.
+    ToggleHideRejected,
     /// Put the current photo or video into the bucket, or take it out (`\`, menu): a pick
     /// across folders ([`photo_cruiser_core::bucket`]), kept between runs. It stays current.
     ToggleBucket,
@@ -347,7 +350,7 @@ mod tests {
                 {"action":"toggle_edits_panel"},{"action":"remove_edit","index":1},{"action":"toggle_info_panel"},{"action":"copy_info","index":3},
                 {"action":"zoom_in"},{"action":"zoom_out"},{"action":"zoom_fit"},{"action":"zoom_actual"},
                 {"action":"set_zoom","scale":2,"x":0.25,"y":0.75},{"action":"set_zoom","scale":3},
-                {"action":"toggle_star"},{"action":"toggle_starred_only"},{"action":"toggle_reject"},
+                {"action":"toggle_star"},{"action":"toggle_starred_only"},{"action":"toggle_reject"},{"action":"toggle_hide_rejected"},
                 {"action":"toggle_tree"},{"action":"tree_move","rows":-1},{"action":"tree_first"},{"action":"tree_last"},
                 {"action":"tree_expand"},{"action":"tree_collapse"},{"action":"tree_toggle","index":2},
                 {"action":"tree_open"},{"action":"tree_open","index":1},{"action":"leave_tree"},{"action":"focus_tree"},
@@ -392,22 +395,23 @@ mod tests {
         assert_eq!(steps[69], Action::SetZoom { scale: 3.0, x: 0.5, y: 0.5 });
         assert_eq!((&steps[70], &steps[71]), (&Action::ToggleStar, &Action::ToggleStarredOnly));
         assert_eq!(steps[72], Action::ToggleReject);
-        assert_eq!(steps[74], Action::TreeMove { rows: -1 });
-        assert_eq!(steps[79], Action::TreeToggle { index: 2 });
+        assert_eq!(steps[73], Action::ToggleHideRejected);
+        assert_eq!(steps[75], Action::TreeMove { rows: -1 });
+        assert_eq!(steps[80], Action::TreeToggle { index: 2 });
         assert_eq!(
-            (&steps[80], &steps[81]),
+            (&steps[81], &steps[82]),
             (&Action::TreeOpen { index: None }, &Action::TreeOpen { index: Some(1) })
         );
-        assert_eq!(steps[83], Action::FocusTree);
-        assert_eq!((&steps[84], &steps[85]), (&Action::TogglePause, &Action::Seek { by: -5.0 }));
-        assert_eq!((&steps[86], &steps[88]), (&Action::SeekTo { at: 2.5 }, &Action::OpenInPlayer));
-        assert_eq!(steps[89], Action::VideoProgress { position: 1.2, duration: 3.0 });
-        assert_eq!(steps[91], Action::VideoFailed { reason: "no decoder".into() });
-        assert_eq!((&steps[92], &steps[93]), (&Action::ToggleBucket, &Action::ShowBucket));
-        assert_eq!(steps[94], Action::CopyBucket { to: "/tmp/out".into() });
-        assert_eq!(steps[95], Action::EmptyBucket);
-        assert_eq!(steps[96], Action::CloseBucket);
-        assert_eq!(steps.len(), 97);
+        assert_eq!(steps[84], Action::FocusTree);
+        assert_eq!((&steps[85], &steps[86]), (&Action::TogglePause, &Action::Seek { by: -5.0 }));
+        assert_eq!((&steps[87], &steps[89]), (&Action::SeekTo { at: 2.5 }, &Action::OpenInPlayer));
+        assert_eq!(steps[90], Action::VideoProgress { position: 1.2, duration: 3.0 });
+        assert_eq!(steps[92], Action::VideoFailed { reason: "no decoder".into() });
+        assert_eq!((&steps[93], &steps[94]), (&Action::ToggleBucket, &Action::ShowBucket));
+        assert_eq!(steps[95], Action::CopyBucket { to: "/tmp/out".into() });
+        assert_eq!(steps[96], Action::EmptyBucket);
+        assert_eq!(steps[97], Action::CloseBucket);
+        assert_eq!(steps.len(), 98);
         let json = serde_json::to_string(&Action::SetCrop(Rect::new(1.0, 2.0, 3.0, 4.0))).unwrap();
         assert_eq!(json, r#"{"action":"set_crop","x":1.0,"y":2.0,"w":3.0,"h":4.0}"#);
         assert!(parse_script(r#"[{"action":"jump"}]"#).is_err());

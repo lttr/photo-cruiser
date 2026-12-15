@@ -14,6 +14,7 @@ use iced::widget::canvas::{self, Event, Geometry};
 use iced::{Rectangle, Renderer, Theme};
 use photo_cruiser_core::Tool;
 use photo_cruiser_core::crop::Aspect;
+use photo_cruiser_core::rating;
 use serde::Serialize;
 
 /// Rows shown at once; the list scrolls to keep the focus in view.
@@ -82,6 +83,11 @@ pub fn commands(s: &State) -> Vec<Command> {
     if !s.all.is_empty() {
         let label = if s.starred_only { "Show all photos" } else { "Show starred only" };
         c.push(cmd(label, "Ctrl+1", Action::ToggleStarredOnly));
+        // Only where it does something: a rejected photo is known.
+        if s.hide_rejected || s.ratings.values().any(|r| rating::is_rejected(*r)) {
+            let label = if s.hide_rejected { "Show rejected" } else { "Hide rejected" };
+            c.push(cmd(label, "Ctrl+Shift+X", Action::ToggleHideRejected));
+        }
     }
     let n = s.len();
     if n > 0 {
